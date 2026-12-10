@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tieline</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --line: #2a2f3a; --text: #e6e8ee; --muted: #8b93a7;
+    --person: #6ea8fe; --org: #f2b84b; --place: #63c58a; --topic: #c38bf2; --hl: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #app { display: grid; grid-template-columns: 1fr 380px; height: 100%; }
+  #stage { position: relative; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+  canvas.dragging { cursor: grabbing; }
+  #toolbar { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; gap: 8px; flex-wrap: wrap;
+    align-items: center; pointer-events: none; }
+  #toolbar > * { pointer-events: auto; }
+  input, button, select { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 10px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--muted); }
+  button.danger { border-color: #6b2a2a; color: #ff9b9b; }
+  .legend { display: flex; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+    padding: 6px 10px; }
+  .legend label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  aside { background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; padding: 16px; }
+  aside h2 { margin: 0 0 2px; font-size: 18px; }
+  aside h3 { margin: 18px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .muted { color: var(--muted); }
+  .item { border-top: 1px solid var(--line); padding: 8px 0; }
+  .item:first-of-type { border-top: 0; }
+  .excerpt { color: var(--muted); white-space: pre-wrap; max-height: 7.5em; overflow: hidden; margin-top: 4px; }
+  .badge { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 10px; border: 1px solid #6b2a2a;
+    color: #ff9b9b; margin-left: 6px; }
+  a { color: var(--person); }
+  .link { color: var(--person); cursor: pointer; text-decoration: underline; }
+  .row { display: flex; gap: 6px; margin-top: 8px; }
+  .row input { flex: 1; min-width: 0; }
+  img.shot { max-width: 100%; border: 1px solid var(--line); border-radius: 4px; margin-top: 6px; }
+  #status { position: absolute; bottom: 10px; left: 12px; color: var(--muted); font-size: 12px; }
+  @media (max-width: 800px) { #app { grid-template-columns: 1fr; grid-template-rows: 60% 40%; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="toolbar">
+      <input id="search" placeholder="Search people, orgs…" list="names" autocomplete="off">
+      <div class="legend" id="legend"></div>
+      <button id="refresh" title="Reload graph">Refresh</button>
+      <button id="export" title="Write Obsidian vault">Export vault</button>
+    </div>
+    <div id="status"></div>
+  </div>
+  <aside id="panel">
+    <h2>Tieline</h2>
+    <p class="muted">Click a node to see who it is, how you're connected, and where every fact came from.</p>
+    <h3>Warm-intro path</h3>
+    <div class="row"><input id="from" placeholder="From" list="names"><input id="to" placeholder="To" list="names"></div>
+    <div class="row"><button id="findpath">Find strongest path</button><button id="clearpath">Clear</button></div>
+    <div id="pathout" class="muted" style="margin-top:8px"></div>
+    <div id="detail"></div>
+  </aside>
+</div>
+<datalist id="names"></datalist>
+<script>
+"use strict";
+const KINDS = { person: "--person", org: "--org", place: "--place", topic: "--topic" };
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const $ = (id) => document.getElementById(id);
+
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) n.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return n;
+}
+const safeHref = (u) => /^https?:\/\//i.test(u) ? u : null;
+
+// ---- API ------------------------------------------------------------------
+let token = localStorage.getItem("tieline-token") || "";
+async function api(path, opts = {}) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!token) {
+      token = (prompt("Tieline API token (run `tieline token`):") || "").trim();
+      localStorage.setItem("tieline-token", token);
+    }
+    const r = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + token,
+      "Content-Type": "application/json" } });
+    if (r.status === 401) { token = ""; localStorage.removeItem("tieline-token"); continue; }
+    if (opts.raw) return r;
+    const body = await r.json();
+    if (!r.ok) throw new Error(body.error || r.statusText);
+    return body;
+  }
+  throw new Error("unauthorized");
+}
+
+// ---- graph state ----------------------------------------------------------
+const canvas = $("c"), ctx = canvas.getContext("2d");
+let nodes = [], edges = [], byId = new Map(), adj = new Map();
+let view = { x: 0, y: 0, k: 1 }, selected = null, pathSet = new Set(), pathEdges = new Set();
+const hidden = new Set();
+let alpha = 1;
+
+function status(msg) { $("status").textContent = msg; }
+
+async function load() {
+  status("loading…");
+  const g = await api("/api/graph");
+  const old = new Map(nodes.map((n) => [n.id, n]));
+  nodes = g.nodes.map((n) => {
+    const o = old.get(n.id);
+    return { ...n, x: o ? o.x : (Math.random() - .5) * 400, y: o ? o.y : (Math.random() - .5) * 400, vx: 0, vy: 0 };
+  });
+  byId = new Map(nodes.map((n) => [n.id, n]));
+  edges = g.edges.filter((e) => byId.has(e.source) && byId.has(e.target));
+  adj = new Map(nodes.map((n) => [n.id, []]));
+  for (const e of edges) { adj.get(e.source).push(e); adj.get(e.target).push(e); }
+  for (const n of nodes) n.degree = adj.get(n.id).length;
+  const dl = $("names"); dl.replaceChildren(...nodes.map((n) => el("option", { value: n.name })));
+  alpha = 1;
+  status(`${nodes.length} entities · ${edges.length} connections`);
+  if (selected && !byId.has(selected)) { selected = null; $("detail").replaceChildren(); }
+}
+
+function radius(n) { return 5 + Math.sqrt(n.mentions + n.degree) * 3; }
+function visible(n) { return !hidden.has(n.kind); }
+
+// ---- force layout ---------------------------------------------------------
+function tick() {
+  if (alpha < 0.005) return;
+  const vis = nodes.filter(visible);
+  for (let i = 0; i < vis.length; i++) {
+    const a = vis[i];
+    for (let j = i + 1; j < vis.length; j++) {
+      const b = vis[j];
+      let dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy || 0.01;
+      if (d2 > 250000) continue;
+      const f = 900 / d2;
+      dx *= f; dy *= f;
+      a.vx -= dx; a.vy -= dy; b.vx += dx; b.vy += dy;
+    }
+  }
+  for (const e of edges) {
+    const a = byId.get(e.source), b = byId.get(e.target);
+    if (!visible(a) || !visible(b)) continue;
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
+    const target = 90 / Math.min(2.5, 0.6 + Math.log1p(e.strength) * 0.5);
+    const f = (d - target) * 0.02;
+    a.vx += dx / d * f; a.vy += dy / d * f; b.vx -= dx / d * f; b.vy -= dy / d * f;
+  }
+  for (const n of vis) {
+    n.vx -= n.x * 0.002; n.vy -= n.y * 0.002;
+    if (n !== dragNode) { n.x += n.vx * alpha; n.y += n.vy * alpha; }
+    n.vx *= 0.6; n.vy *= 0.6;
+  }
+  alpha *= 0.985;
+}
+
+function draw() {
+  const dpr = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== w * dpr || canvas.height !== h * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  ctx.translate(w / 2 + view.x, h / 2 + view.y);
+  ctx.scale(view.k, view.k);
+  const focus = selected ? new Set([selected, ...adj.get(selected).map((e) => e.source === selected ? e.target : e.source)]) : null;
+  for (const e of edges) {
+    const a = byId.get(e.source), b = byId.get(e.target);
+    if (!visible(a) || !visible(b)) continue;
+    const onPath = pathEdges.has(e.source + ":" + e.target) || pathEdges.has(e.target + ":" + e.source);
+    const dim = focus && !(focus.has(e.source) && focus.has(e.target) && (e.source === selected || e.target === selected));
+    ctx.strokeStyle = onPath ? css("--hl") : (e.types.length ? "#7a8296" : "#3a4050");
+    ctx.globalAlpha = dim ? 0.12 : 0.8;
+    ctx.lineWidth = (onPath ? 3 : Math.min(6, 0.6 + Math.log1p(e.strength))) / view.k ** 0.5;
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  for (const n of nodes) {
+    if (!visible(n)) continue;
+    const r = radius(n), dim = (focus && !focus.has(n.id)) && !pathSet.has(n.id);
+    ctx.globalAlpha = dim ? 0.25 : 1;
+    ctx.fillStyle = css(KINDS[n.kind] || "--muted");
+    ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.fill();
+    if (n.id === selected || pathSet.has(n.id)) {
+      ctx.strokeStyle = n.id === selected ? "#fff" : css("--hl"); ctx.lineWidth = 2.5 / view.k; ctx.stroke();
+    }
+    if (view.k > 0.6 || n.degree > 3 || n.id === selected || pathSet.has(n.id)) {
+      ctx.fillStyle = css("--text");
+      ctx.font = `${12 / Math.max(view.k, 0.6)}px system-ui`;
+      ctx.textAlign = "center";
+      ctx.fillText(n.name, n.x, n.y + r + 12 / Math.max(view.k, 0.6));
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+function frame() { tick(); draw(); requestAnimationFrame(frame); }
+
+// ---- interaction ----------------------------------------------------------
+function toWorld(ev) {
+  const rect = canvas.getBoundingClientRect();
+  return { x: (ev.clientX - rect.left - rect.width / 2 - view.x) / view.k,
+           y: (ev.clientY - rect.top - rect.height / 2 - view.y) / view.k };
+}
+function hit(p) {
+  let best = null, bd = Infinity;
+  for (const n of nodes) {
+    if (!visible(n)) continue;
+    const d = Math.hypot(n.x - p.x, n.y - p.y);
+    if (d < radius(n) + 4 && d < bd) { best = n; bd = d; }
+  }
+  return best;
+}
+let dragNode = null, panStart = null, moved = false;
+canvas.addEventListener("pointerdown", (ev) => {
+  canvas.setPointerCapture(ev.pointerId); moved = false;
+  const n = hit(toWorld(ev));
+  if (n) dragNode = n; else panStart = { x: ev.clientX - view.x, y: ev.clientY - view.y };
+  canvas.classList.add("dragging");
+});
+canvas.addEventListener("pointermove", (ev) => {
+  if (dragNode) { const p = toWorld(ev); dragNode.x = p.x; dragNode.y = p.y; alpha = Math.max(alpha, 0.3); moved = true; }
+  else if (panStart) { view.x = ev.clientX - panStart.x; view.y = ev.clientY - panStart.y; moved = true; }
+});
+canvas.addEventListener("pointerup", (ev) => {
+  canvas.classList.remove("dragging");
+  if (!moved) { const n = hit(toWorld(ev)); n ? select(n.id) : (selected = null); }
+  dragNode = null; panStart = null;
+});
+canvas.addEventListener("wheel", (ev) => {
+  ev.preventDefault();
+  const k = Math.min(4, Math.max(0.15, view.k * Math.exp(-ev.deltaY * 0.0015)));
+  const rect = canvas.getBoundingClientRect();
+  const cx = ev.clientX - rect.left - rect.width / 2, cy = ev.clientY - rect.top - rect.height / 2;
+  view.x = cx - (cx - view.x) * (k / view.k); view.y = cy - (cy - view.y) * (k / view.k); view.k = k;
+}, { passive: false });
+
+function centerOn(n) { view.x = -n.x * view.k; view.y = -n.y * view.k; }
+function byName(name) {
+  const q = name.trim().toLowerCase();
+  return nodes.find((n) => n.name.toLowerCase() === q) || nodes.find((n) => n.name.toLowerCase().includes(q));
+}
+
+$("search").addEventListener("change", (ev) => { const n = byName(ev.target.value); if (n) { centerOn(n); select(n.id); } });
+
+for (const kind of Object.keys(KINDS)) {
+  const cb = el("input", { type: "checkbox", checked: "" });
+  cb.addEventListener("change", () => { cb.checked ? hidden.delete(kind) : hidden.add(kind); alpha = 0.5; });
+  $("legend").append(el("label", {}, cb, el("span", { class: "dot", style: `background:var(${KINDS[kind]})` }), kind));
+}
+
+$("refresh").addEventListener("click", () => load().catch((e) => status(e.message)));
+$("export").addEventListener("click", async () => {
+  try { const r = await api("/api/export", { method: "POST", body: "{}" }); status(`vault: wrote ${r.written}, removed ${r.removed}`); }
+  catch (e) { status("export failed: " + e.message); }
+});
+$("findpath").addEventListener("click", async () => {
+  const out = $("pathout");
+  try {
+    const q = new URLSearchParams({ from: $("from").value, to: $("to").value });
+    const r = await api("/api/path?" + q);
+    if (!r.path) { out.textContent = "No connection found."; pathSet.clear(); pathEdges.clear(); return; }
+    pathSet = new Set(r.path.map((n) => n.id));
+    pathEdges = new Set(r.path.slice(1).map((n, i) => r.path[i].id + ":" + n.id));
+    out.replaceChildren(...r.path.flatMap((n, i) => [i ? " → " : "", el("span", { class: "link", onclick: () => select(n.id) }, n.name)]));
+  } catch (e) { out.textContent = e.message; }
+});
+$("clearpath").addEventListener("click", () => { pathSet.clear(); pathEdges.clear(); $("pathout").textContent = ""; });
+
+// ---- detail panel ---------------------------------------------------------
+async function select(id) {
+  selected = id;
+  const d = await api("/api/entities/" + id);
+  const box = $("detail");
+  const kids = [el("h3", {}, d.kind), el("h2", {}, d.name)];
+  if (d.aliases.length) kids.push(el("div", { class: "muted" }, "aka " + d.aliases.join(", ")));
+
+  kids.push(el("h3", {}, `Connections (${d.relations.length} explicit, ${adj.get(id)?.length || 0} total)`));
+  for (const e of (adj.get(id) || []).slice().sort((a, b) => b.strength - a.strength)) {
+    const other = byId.get(e.source === id ? e.target : e.source);
+    kids.push(el("div", { class: "item" },
+      el("span", { class: "link", onclick: () => { centerOn(other); select(other.id); } }, other.name),
+      el("span", { class: "muted" }, `  ${e.types.join(", ") || "co-mentioned"} · strength ${e.strength.toFixed(2)}`)));
+  }
+
+  kids.push(el("h3", {}, `Sources (${d.mentions.length})`));
+  for (const m of d.mentions) {
+    const href = safeHref(m.url);
+    const title = href ? el("a", { href, target: "_blank", rel: "noopener noreferrer" }, m.title || m.url) : el("span", {}, m.title || m.url);
+    const item = el("div", { class: "item" }, el("div", {}, title,
+      ...m.sensitive.map((s) => el("span", { class: "badge", title: "sensitive category" }, s))),
+      el("div", { class: "muted" }, m.captured_at.slice(0, 10) + (m.tags.length ? " · " + m.tags.join(", ") : "")));
+    if (m.note) item.append(el("div", {}, m.note));
+    if (m.text) item.append(el("div", { class: "excerpt" }, m.text));
+    if (m.screenshot) {
+      item.append(el("button", { onclick: async (ev) => {
+        const r = await api(`/api/captures/${m.id}/screenshot`, { raw: true });
+        ev.target.replaceWith(el("img", { class: "shot", src: URL.createObjectURL(await r.blob()), alt: "screenshot" }));
+      } }, "Show screenshot"));
+    }
+    kids.push(item);
+  }
+
+  kids.push(el("h3", {}, "Manage"));
+  kids.push(el("button", { class: "danger", onclick: async () => {
+    if (!confirm(`Forget ${d.name}? This deletes them, their connections, and captures only about them.`)) return;
+    await api("/api/entities/" + id, { method: "DELETE" });
+    selected = null; box.replaceChildren(); await load();
+  } }, "Forget this entity"));
+  box.replaceChildren(...kids);
+}
+
+load().catch((e) => status(e.message)).finally(() => requestAnimationFrame(frame));
+</script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+# Tieline configuration. Every key is optional; values shown are the defaults.
+# Precedence: built-in defaults < this file < TIELINE_* env vars < CLI flags.
+# Location: --config, else $TIELINE_CONFIG, else $XDG_CONFIG_HOME/tieline/config.toml.
+# Unknown keys are an error (typos fail fast). Run `tieline check-config` to validate.
+
+[server]
+host = "127.0.0.1"          # loopback only unless allow_remote = true
+port = 8765
+# allow_remote = false      # required to bind a non-loopback address (e.g. a tailnet IP)
+# Secret: never put the token itself here. Point at a file (sops-nix / agenix),
+# or set TIELINE_TOKEN. If neither is set, one is generated at <data_dir>/token.
+# token_file = "/run/secrets/tieline-token"
+allowed_origin_schemes = ["chrome-extension", "moz-extension"]   # CORS allowlist
+max_body_bytes = 15000000   # caps capture size (screenshots are base64 PNG)
+
+[paths]
+# data_dir  = "~/.local/share/tieline"   # default: $XDG_DATA_HOME/tieline (db, screenshots, token)
+# cache_dir = "~/.cache/tieline"         # default: $XDG_CACHE_HOME/tieline
+# vault_dir = "/home/you/Obsidian/Main"  # Obsidian vault; notes go in <vault>/Tieline/
+
+[privacy]
+sensitive_policy = "flag"   # "flag": store + mark + keep out of vault; "block": refuse the capture
+retention_days = 0          # 0 keeps forever; otherwise captures older than this are purged
+export_sensitive = false    # include flagged captures in the Obsidian export
+
+[scoring]
+half_life_days = 180        # evidence loses half its weight after this long (0 = never decays)
+explicit_weight = 3.0       # a relation you declared ("works_at")
+co_mention_weight = 1.0     # two entities named in the same capture

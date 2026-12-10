@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tieline options</title>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body class="options">
+  <h1>Tieline Capture</h1>
+  <p class="muted">The extension talks only to your own Tieline server. Run <code>tieline token</code> on that machine
+    and paste the result below.</p>
+  <label>Server URL <input id="serverUrl" placeholder="http://127.0.0.1:8765"></label>
+  <label>API token <input id="token" type="password" autocomplete="off"></label>
+  <div class="row"><button id="save" class="primary">Save</button><button id="test">Test connection</button>
+    <span id="msg" class="muted"></span></div>
+  <script src="shared.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

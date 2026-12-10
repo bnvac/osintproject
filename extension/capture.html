@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tieline capture</title>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body class="capture">
+  <header><strong>Tieline</strong> <span id="kind" class="pill"></span></header>
+  <div id="source" class="muted"></div>
+  <div id="warn" class="warn" hidden></div>
+
+  <label>Text <textarea id="text" rows="6" placeholder="Selected or page text (edit freely)"></textarea></label>
+  <div class="row">
+    <button id="usepage" type="button">Use full page text</button>
+    <label class="inline"><input type="checkbox" id="shot"> Screenshot</label>
+  </div>
+
+  <h3>Who / what is this about? <button id="rescan" type="button" class="small">Re-scan</button></h3>
+  <div id="entities"></div>
+  <div class="row">
+    <input id="newname" placeholder="Add a name">
+    <select id="newkind"><option>person</option><option>org</option><option>place</option><option>topic</option></select>
+    <button id="addent" type="button">Add</button>
+  </div>
+
+  <h3>Connections</h3>
+  <div id="relations"></div>
+  <div class="row">
+    <select id="rsrc"></select>
+    <input id="rtype" list="rtypes" placeholder="works_at" size="10">
+    <select id="rdst"></select>
+    <button id="addrel" type="button">Add</button>
+  </div>
+  <datalist id="rtypes">
+    <option value="works_at"><option value="founded"><option value="knows"><option value="reports_to">
+    <option value="advises"><option value="invested_in"><option value="board_member_of"><option value="member_of">
+    <option value="met_at"><option value="located_in"><option value="partner_of"><option value="client_of">
+  </datalist>
+
+  <label>Note <textarea id="note" rows="2" placeholder="Why this matters, how you know them…"></textarea></label>
+  <label>Tags <input id="tags" placeholder="comma, separated"></label>
+
+  <div class="row end">
+    <span id="msg" class="muted"></span>
+    <button id="save" type="button" class="primary">Save</button>
+  </div>
+  <script src="shared.js"></script>
+  <script src="capture.js"></script>
+</body>
+</html>

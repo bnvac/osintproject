@@ -1,0 +1,116 @@
+import pytest
+
+from tieline.config import ConfigError, load_config, resolve_token
+
+
+def write(tmp_path, text):
+    p = tmp_path / "config.toml"
+    p.write_text(text)
+    return p
+
+
+def test_defaults_without_file(tmp_path):
+    cfg = load_config(path=tmp_path / "missing.toml", env={}, cli={})
+    assert cfg.server.host == "127.0.0.1"
+    assert cfg.server.port == 8765
+    assert cfg.privacy.sensitive_policy == "flag"
+
+
+def test_explicit_missing_file_is_an_error(tmp_path):
+    with pytest.raises(ConfigError, match="not found"):
+        load_config(path=tmp_path / "missing.toml", env={}, cli={}, required=True)
+
+
+def test_file_overrides_defaults(tmp_path):
+    p = write(tmp_path, "[server]\nport = 9000\n")
+    cfg = load_config(path=p, env={}, cli={})
+    assert cfg.server.port == 9000
+
+
+def test_env_overrides_file(tmp_path):
+    p = write(tmp_path, "[server]\nport = 9000\n")
+    cfg = load_config(path=p, env={"TIELINE_PORT": "9100"}, cli={})
+    assert cfg.server.port == 9100
+
+
+def test_cli_overrides_env(tmp_path):
+    p = write(tmp_path, "[server]\nport = 9000\n")
+    cfg = load_config(path=p, env={"TIELINE_PORT": "9100"}, cli={"port": 9200})
+    assert cfg.server.port == 9200
+
+
+def test_unknown_key_is_rejected_by_name(tmp_path):
+    p = write(tmp_path, "[server]\nprot = 9000\n")
+    with pytest.raises(ConfigError, match="server.prot"):
+        load_config(path=p, env={}, cli={})
+
+
+def test_wrong_type_is_rejected(tmp_path):
+    p = write(tmp_path, '[server]\nport = "high"\n')
+    with pytest.raises(ConfigError, match="server.port"):
+        load_config(path=p, env={}, cli={})
+
+
+def test_bad_policy_is_rejected(tmp_path):
+    p = write(tmp_path, '[privacy]\nsensitive_policy = "ignore"\n')
+    with pytest.raises(ConfigError, match="sensitive_policy"):
+        load_config(path=p, env={}, cli={})
+
+
+def test_all_errors_reported_together(tmp_path):
+    p = write(tmp_path, '[server]\nport = 70000\n[privacy]\nretention_days = -1\n')
+    with pytest.raises(ConfigError) as exc:
+        load_config(path=p, env={}, cli={})
+    assert "server.port" in str(exc.value)
+    assert "privacy.retention_days" in str(exc.value)
+
+
+def test_paths_follow_xdg(tmp_path):
+    env = {"XDG_DATA_HOME": str(tmp_path / "data"), "XDG_CACHE_HOME": str(tmp_path / "cache")}
+    cfg = load_config(path=tmp_path / "missing.toml", env=env, cli={})
+    assert cfg.paths.data_dir == tmp_path / "data" / "tieline"
+    assert cfg.paths.cache_dir == tmp_path / "cache" / "tieline"
+
+
+def test_token_from_env_wins(tmp_path):
+    cfg = load_config(path=tmp_path / "missing.toml", env={}, cli={})
+    assert resolve_token(cfg, env={"TIELINE_TOKEN": "abc"}) == "abc"
+
+
+def test_token_from_file(tmp_path):
+    tok = tmp_path / "tok"
+    tok.write_text("secret\n")
+    p = write(tmp_path, f'[server]\ntoken_file = "{tok}"\n')
+    cfg = load_config(path=p, env={}, cli={})
+    assert resolve_token(cfg, env={}) == "secret"
+
+
+def test_missing_token_file_is_an_error(tmp_path):
+    p = write(tmp_path, f'[server]\ntoken_file = "{tmp_path / "nope"}"\n')
+    cfg = load_config(path=p, env={}, cli={})
+    with pytest.raises(ConfigError, match="token"):
+        resolve_token(cfg, env={})
+
+
+def test_token_generated_in_data_dir_when_unset(tmp_path):
+    cfg = load_config(path=tmp_path / "missing.toml", env={}, cli={"data_dir": str(tmp_path / "d")})
+    first = resolve_token(cfg, env={})
+    assert len(first) >= 32
+    assert resolve_token(cfg, env={}) == first
+    assert (tmp_path / "d" / "token").stat().st_mode & 0o777 == 0o600
+
+
+def test_non_loopback_bind_needs_explicit_opt_in(tmp_path):
+    p = write(tmp_path, '[server]\nhost = "0.0.0.0"\n')
+    with pytest.raises(ConfigError, match="allow_remote"):
+        load_config(path=p, env={}, cli={})
+
+
+def test_non_loopback_bind_allowed_when_opted_in(tmp_path):
+    p = write(tmp_path, '[server]\nhost = "100.64.0.5"\nallow_remote = true\n')
+    assert load_config(path=p, env={}, cli={}).server.host == "100.64.0.5"
+
+
+def test_unreadable_config_path_is_a_clean_error(tmp_path):
+    with pytest.raises(ConfigError, match="cannot read"):
+        load_config(path=tmp_path, env={}, cli={})

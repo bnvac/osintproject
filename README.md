@@ -1,0 +1,122 @@
+# Tieline
+
+A personal relationship-intelligence graph. Clip snippets, whole pages, links and
+screenshots from any site with a browser extension, tag who and what they are about,
+and Tieline builds a scored map of your professional network: who knows whom, who works
+where, how strong each tie is, and the warmest introduction path between any two people.
+Every fact links back to the page it came from. The graph exports to an Obsidian vault,
+so Obsidian's graph view becomes your map.
+
+Everything runs locally. No crawling, no third-party enrichment APIs, no cloud.
+
+```
+ browser extension ──(you click)──▶ tieline serve (127.0.0.1) ──▶ SQLite + screenshots
+   context menu / popup              /api: captures, extract,        │
+   suggests names, you confirm        graph, path, forget, export    ├─▶ built-in graph UI  (http://127.0.0.1:8765)
+                                                                     └─▶ Obsidian vault     (<vault>/Tieline/…)
+```
+
+## Quick start
+
+```bash
+nix run github:bnvac/osintproject -- serve
+```
+
+Or from a checkout without Nix: `PYTHONPATH=src python3 -m tieline.cli serve` (Python 3.11+, no dependencies).
+
+1. Start the server: `tieline serve`. It generates an API token on first run.
+2. Print the token: `tieline token`.
+3. Load the extension:
+   - Chrome/Chromium: `chrome://extensions` → Developer mode → *Load unpacked* → `extension/`
+     (or `nix build .#extension` and use `result/share/tieline/extension`).
+   - Firefox (121+): `about:debugging` → *This Firefox* → *Load Temporary Add-on* → `extension/manifest.json`.
+4. Open the extension's options, paste the token, click **Test connection**.
+5. Capture: select text and right-click **Capture selection to Tieline**, or use the toolbar
+   button (`Alt+Shift+T`). Tick the suggested names that the snippet is actually about,
+   add connections (`works_at`, `knows`, `invested_in`…), add a note and tags, then save.
+6. Browse: open <http://127.0.0.1:8765>, or set `paths.vault_dir` and run `tieline export`.
+
+## Capture modes
+
+| Menu item | What is sent |
+|---|---|
+| Capture selection | highlighted text, page URL and title |
+| Capture page | page text (first 20,000 chars) and meta description |
+| Capture link | link text and target URL |
+| Capture page + screenshot | page or selection text plus a PNG of the visible tab |
+| Toolbar popup | current selection, with optional full-page text and screenshot |
+
+## How the graph is scored
+
+- **Explicit** relations you declare weigh `explicit_weight` (default 3).
+- **Co-mentions** (two entities confirmed on the same capture) weigh `co_mention_weight` (default 1).
+- Evidence decays with a half-life (`half_life_days`, default 180), so stale ties fade.
+- **Warm-intro path**: the strongest-tie route between two entities (Dijkstra, cost = 1/strength).
+
+## CLI
+
+| Command | Purpose |
+|---|---|
+| `tieline serve` | run the API and graph UI |
+| `tieline token` | print the API token |
+| `tieline check-config` | validate and print the effective config |
+| `tieline export [--include-sensitive]` | write or refresh the Obsidian vault |
+| `tieline forget NAME` | delete an entity, its links, and captures only about them |
+| `tieline merge KEEP DROP` | merge duplicates; DROP's name becomes an alias |
+| `tieline purge [--days N]` | apply retention now |
+
+## Configuration
+
+See [`config.example.toml`](config.example.toml). Precedence: defaults < config file <
+`TIELINE_*` env vars < CLI flags. Unknown keys fail at startup. The token is never read
+from the config file: use `server.token_file` (sops-nix/agenix), `TIELINE_TOKEN`, or the
+generated `<data_dir>/token`.
+
+## NixOS
+
+```nix
+{
+  inputs.tieline.url = "github:bnvac/osintproject";
+  # ...
+  imports = [ tieline.nixosModules.default ];
+  services.tieline = {
+    enable = true;
+    user = "ben";                                  # so it can write into your vault
+    tokenFile = config.sops.secrets.tieline-token.path;
+    settings = {
+      paths.vault_dir = "/home/ben/Obsidian/Main";
+      privacy = { sensitive_policy = "block"; retention_days = 730; };
+    };
+  };
+}
+```
+
+The unit is hardened (`ProtectSystem=strict`, no capabilities, syscall filter). The token
+arrives through `LoadCredential`, and no firewall port is opened. Binding a non-loopback
+address (for example a tailnet IP) also requires `settings.server.allow_remote = true`.
+
+## Guardrails (built in, not optional)
+
+- **Manual capture only.** Nothing is collected unless you click. No crawler, no scheduled scraping.
+- **You confirm entities.** Name suggestions start unticked, which keeps false joins out of the graph.
+- **Provenance.** Every mention and relation stores the source URL and time.
+- **Hard identifiers redacted.** SSNs and Luhn-valid card numbers are stripped before storage.
+- **Sensitive categories** (health, religion, politics, sexuality, criminal, home address) are
+  flagged in the popup, marked on the capture, and kept out of vault exports. Setting
+  `sensitive_policy = "block"` refuses them outright.
+- **Forget / retention.** `forget` removes a person completely, and `retention_days` ages data out.
+- **Local by default.** The server binds to loopback, needs a bearer token, and allows CORS
+  only from extension origins.
+
+Use it on people you actually deal with professionally. If you hold data on people in the
+EU/UK for business purposes, GDPR applies (lawful basis, transparency, deletion requests);
+`forget` and `retention_days` are there to help with that.
+
+## Development
+
+```bash
+nix develop                         # python + pytest + node + ruff
+pytest                              # unit + HTTP tests
+nix flake check                     # builds the package and runs the tests in the sandbox
+TIELINE_TOKEN=$(tieline token) node scripts/e2e-extension.js   # browser E2E (needs Playwright + running server)
+```

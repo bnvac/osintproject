@@ -1,0 +1,51 @@
+import json
+
+from tieline.cli import main
+
+
+def run(capsys, tmp_path, *args):
+    base = ["--data-dir", str(tmp_path / "d"), "--vault-dir", str(tmp_path / "v"), "--config", str(tmp_path / "none.toml")]
+    code = main(base + list(args))
+    return code, capsys.readouterr()
+
+
+def seed(tmp_path):
+    from tieline.store import Store
+    s = Store(tmp_path / "d" / "tieline.sqlite3", tmp_path / "d" / "screenshots")
+    s.add_capture(url="https://x", title="x", entities=[{"name": "Jane Doe", "kind": "person"}])
+    s.close()
+
+
+def test_check_config_prints_effective_settings(capsys, tmp_path):
+    code, out = run(capsys, tmp_path, "check-config")
+    assert code == 0
+    assert json.loads(out.out)["server"]["port"] == 8765
+
+
+def test_bad_config_exits_nonzero_with_message(capsys, tmp_path):
+    (tmp_path / "bad.toml").write_text("[server]\nprot = 1\n")
+    code = main(["--config", str(tmp_path / "bad.toml"), "check-config"])
+    assert code == 2
+    assert "server.prot" in capsys.readouterr().err
+
+
+def test_token_prints_generated_token(capsys, tmp_path):
+    code, out = run(capsys, tmp_path, "token")
+    assert code == 0
+    assert out.out.strip() == (tmp_path / "d" / "token").read_text().strip()
+
+
+def test_export_writes_vault(capsys, tmp_path):
+    seed(tmp_path)
+    code, _ = run(capsys, tmp_path, "export")
+    assert code == 0
+    assert (tmp_path / "v" / "Tieline" / "People" / "Jane Doe.md").exists()
+
+
+def test_forget_by_name(capsys, tmp_path):
+    seed(tmp_path)
+    code, out = run(capsys, tmp_path, "forget", "jane doe")
+    assert code == 0
+    code, out = run(capsys, tmp_path, "forget", "jane doe")
+    assert code == 1
+    assert "no entity" in out.err
