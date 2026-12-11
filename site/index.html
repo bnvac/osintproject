@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tieline beta</title>
+<meta name="claude:search" content="Landing page for Tieline, a private relationship map built from snippets and photos you clip in your browser. A live demo network on a dark night-map background lets you pick a person and see the warmest introduction path, followed by how it works, install steps for macOS, Windows, Linux and NixOS, privacy guardrails and beta notes. Also: personal CRM, network graph, Obsidian graph, startup landing page.">
+<meta name="description" content="Clip names, pages and photos from any site. Tieline turns them into a private map of who you know, with the source behind every link. Public beta, runs on your machine.">
+<style>
+/* VOICE occasion: a product launch, confident but quiet; beta stated plainly
+   IDEA a night map of your network: the same graph the app draws, live, with the warm-intro route lit
+   PICTURE the interactive demo graph full-bleed behind the hero, a capture card dropping a new person in
+   COLOUR app night #0d1016 ground, ink #e8ebf2; person blue #6ea8fe leads, org amber #f2b84b, route coral #ff7a6b
+   TYPE system UI stack (no font requests: it is a privacy product) 700 display + 400 text
+   LAYOUT laptop: copy top-left over the map, capture card bottom-left, route control right; phone: title, map, controls */
+:root{color-scheme:dark;--bg:#0d1016;--panel:#151a23;--panel2:#1b2130;--line:#283042;--ink:#e8ebf2;--mute:#9aa3b8;--person:#6ea8fe;--org:#f2b84b;--place:#63c58a;--topic:#c38bf2;--route:#ff7a6b}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+a{color:var(--person)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px)}
+nav{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:18px;min-height:60px;flex-wrap:wrap}
+.logo{display:flex;align-items:center;gap:9px;font-weight:700;font-size:18px;color:var(--ink);text-decoration:none}
+.beta{font-size:12px;font-weight:600;color:var(--bg);background:var(--person);border-radius:999px;padding:1px 9px}
+nav .links{display:flex;gap:18px;margin-left:auto;flex-wrap:wrap;align-items:center}
+nav .links a{color:var(--mute);text-decoration:none;font-size:15px}
+nav .links a:hover{color:var(--ink)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:10px;font:inherit;font-weight:600;text-decoration:none;cursor:pointer;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+.btn:hover{border-color:var(--mute)}
+.btn:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid var(--person);outline-offset:2px}
+.btn.go{background:var(--person);border-color:var(--person);color:#071021}
+.btn.go:hover{background:#8ab9ff}
+nav .btn{min-height:38px;padding:0 14px}
+.hero{position:relative;min-height:min(100svh - 61px,860px);display:grid;grid-template-columns:minmax(0,1fr);overflow:hidden;border-bottom:1px solid var(--line)}
+.hero canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.hero .wrap{position:relative;width:100%;display:grid;grid-template-columns:minmax(0,520px) minmax(0,1fr) minmax(0,300px);grid-template-rows:auto 1fr auto;gap:24px;padding-top:clamp(36px,6vw,80px);padding-bottom:28px;pointer-events:none}
+.hero .wrap>*{pointer-events:auto}
+.copy{grid-column:1;grid-row:1}
+h1{font-size:clamp(38px,5.2vw,60px);line-height:1.04;letter-spacing:-.025em;margin:0 0 16px;text-wrap:balance}
+.lede{font-size:clamp(17px,1.6vw,19px);color:#c9cfdd;margin:0 0 24px;max-width:34em}
+.ctas{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.fine{font-size:14px;color:var(--mute);margin:14px 0 0}
+.card{background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--line);border-radius:14px;padding:16px;backdrop-filter:blur(6px)}
+.clip{grid-column:1;grid-row:3;max-width:420px;align-self:end}
+.clip .bar{display:flex;gap:6px;margin-bottom:10px}
+.clip .bar i{width:9px;height:9px;border-radius:50%;background:var(--line)}
+.clip .url{font-size:13px;color:var(--mute);margin-left:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.clip p{margin:0;font-size:15px;color:#c9cfdd}
+.clip mark{background:transparent;color:inherit;border-radius:3px;transition:background .3s}
+.clip.sel mark{background:color-mix(in srgb,var(--person) 40%,transparent)}
+.menu{margin-top:10px;font-size:14px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:4px;opacity:0;transform:translateY(-4px);transition:.25s}
+.clip.menuon .menu{opacity:1;transform:none}
+.menu div{padding:5px 8px;border-radius:5px;color:var(--mute)}
+.menu .hit{color:var(--ink);background:var(--panel2)}
+.clip .done{font-size:14px;color:var(--place);margin-top:8px;min-height:22px}
+.route{grid-column:3;grid-row:1 / span 3;align-self:end}
+.route h2{font-size:17px;margin:0 0 4px}
+.route label{display:block;font-size:14px;color:var(--mute);margin-bottom:6px}
+.route select{width:100%;min-height:44px;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:0 10px}
+.route ol{margin:12px 0 0;padding:0;list-style:none;display:grid;gap:6px}
+.route li{display:flex;align-items:center;gap:8px;font-size:15px}
+.route li .via{color:var(--mute);font-size:13px;margin-left:auto;white-space:nowrap}
+.route .dot{width:10px;height:10px;border-radius:50%;flex:none}
+.route .note{font-size:13px;color:var(--mute);margin:10px 0 0}
+.band{padding:clamp(48px,7vw,96px) 0;border-bottom:1px solid var(--line)}
+.band h2{font-size:clamp(30px,3.6vw,42px);line-height:1.08;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
+.band .sub{color:var(--mute);font-size:17px;max-width:40em;margin:0 0 36px}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.step svg{width:100%;height:auto;display:block;border-radius:12px;background:var(--panel);border:1px solid var(--line);margin-bottom:14px}
+.step h3{font-size:19px;margin:0 0 6px}
+.step p{margin:0;color:#c9cfdd}
+.feat{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;border-top:1px solid var(--line)}
+.feat div{padding:22px 22px 24px 0;border-bottom:1px solid var(--line)}
+.feat h3{font-size:17px;margin:0 0 6px;display:flex;align-items:center;gap:8px}
+.feat p{margin:0;color:var(--mute);font-size:15px}
+.k{width:10px;height:10px;border-radius:3px;flex:none}
+.start{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:clamp(24px,4vw,56px);align-items:start}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.tabs button{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--mute);font:inherit;cursor:pointer}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.cmds{display:grid;gap:10px}
+.cmd{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;background:#090b10;border:1px solid var(--line);border-radius:10px;padding:10px 10px 10px 14px}
+.cmd .what{grid-column:1 / -1;font-size:13px;color:var(--mute)}
+.cmd code{font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#dfe6ff;overflow-wrap:anywhere}
+.cmd button{min-height:34px;padding:0 10px;border-radius:7px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:inherit;font-size:13px;cursor:pointer}
+.checks{margin:0;padding:0;list-style:none;display:grid;gap:12px}
+.checks li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px}
+.checks b{display:block}
+.checks span{color:var(--mute);font-size:15px}
+.tick{width:22px;height:22px;border-radius:50%;border:1.5px solid var(--place);display:grid;place-items:center;color:var(--place);font-size:13px;margin-top:2px}
+.no{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 40px;margin:0;padding:0;list-style:none}
+.no li{padding-left:22px;position:relative;color:#c9cfdd}
+.no li::before{content:"";position:absolute;left:0;top:.62em;width:12px;height:2px;background:var(--route)}
+.betaband{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,56px)}
+.betaband ul{margin:0;padding-left:18px;color:#c9cfdd}
+.betaband li{margin-bottom:6px}
+.closing{text-align:left;display:flex;flex-wrap:wrap;gap:20px;align-items:center;justify-content:space-between}
+.closing h2{margin:0}
+footer{padding:28px 0 40px;color:var(--mute);font-size:14px}
+footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
+@media(max-width:1000px){.hero .wrap{grid-template-columns:minmax(0,1fr) minmax(0,300px)}.route{grid-column:2}}
+@media(max-width:760px){
+  .hero{min-height:0;display:flex;flex-direction:column}
+  .hero .wrap{display:contents}
+  .copy{order:1;padding:32px max(5vw,16px) 8px}
+  .hero canvas{position:relative;height:360px;order:2}
+  .clip{display:none}
+  .route{order:3;margin:0 max(5vw,16px) 28px}
+  .steps,.feat,.start,.betaband,.no{grid-template-columns:minmax(0,1fr)}
+  nav .links a.hide{display:none}
+}
+@media(max-width:420px){nav .links a:not(.btn){display:none}nav .wrap{flex-wrap:nowrap}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<nav><div class="wrap">
+  <a class="logo" href="#top"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><path d="M6 18 13 7l7 11" fill="none" stroke="#6ea8fe" stroke-width="2"/><circle cx="6" cy="18" r="4" fill="#6ea8fe"/><circle cx="13" cy="7" r="4" fill="#f2b84b"/><circle cx="20" cy="18" r="4" fill="#63c58a"/></svg>Tieline <span class="beta">Beta</span></a>
+  <div class="links">
+    <a class="hide" href="#how">How it works</a>
+    <a class="hide" href="#privacy">Privacy</a>
+    <a href="https://github.com/bnvac/osintproject">GitHub</a>
+    <a class="btn go" href="#start">Get the beta</a>
+  </div>
+</div></nav>
+
+<header class="hero" id="top">
+  <canvas id="map" aria-label="Demo network graph: pick a person to see the warmest introduction path"></canvas>
+  <div class="wrap">
+    <div class="copy">
+      <h1>Map who you know, from what you read.</h1>
+      <p class="lede">Clip a name, a page or a photo from any site. Tieline turns it into a private map of your network, scores every tie and shows you the warmest way in. Every link keeps its source.</p>
+      <div class="ctas">
+        <a class="btn go" href="#start">Get the beta</a>
+        <a class="btn" href="#how">See how it works</a>
+      </div>
+      <p class="fine">Public beta · runs on your own machine · macOS, Windows, Linux</p>
+    </div>
+    <div class="card clip" id="clip" aria-hidden="true">
+      <div class="bar"><i></i><i></i><i></i><span class="url">example.com/blog/field-robotics-panel</span></div>
+      <p>Panel recap: <mark>Ava Lindqvist</mark> of Brightline Capital and Priya Raman debated how field robotics gets funded.</p>
+      <div class="menu"><div>Copy</div><div class="hit">Capture selection to Tieline</div><div>Search the web</div></div>
+      <div class="done" id="done"></div>
+    </div>
+    <div class="card route">
+      <h2>Who can introduce you?</h2>
+      <label for="target">Pick someone in this demo network</label>
+      <select id="target"></select>
+      <ol id="path"></ol>
+      <p class="note">The route follows your strongest, most recent ties. All names are sample data.</p>
+    </div>
+  </div>
+</header>
+
+<section class="band" id="how"><div class="wrap">
+  <h2>Three moves, then it compounds.</h2>
+  <p class="sub">No crawling and no imports to babysit. You capture what you actually read; the map grows from it.</p>
+  <div class="steps">
+    <div class="step">
+      <svg viewBox="0 0 320 180" role="img" aria-label="A browser page with a highlighted name and a capture menu"><rect x="20" y="22" width="280" height="136" rx="10" fill="#0d1016" stroke="#283042"/><circle cx="36" cy="36" r="3.5" fill="#283042"/><circle cx="48" cy="36" r="3.5" fill="#283042"/><circle cx="60" cy="36" r="3.5" fill="#283042"/><rect x="36" y="56" width="200" height="8" rx="4" fill="#283042"/><rect x="36" y="74" width="62" height="10" rx="3" fill="#6ea8fe" opacity=".45"/><rect x="104" y="75" width="150" height="8" rx="4" fill="#283042"/><rect x="36" y="92" width="180" height="8" rx="4" fill="#283042"/><rect x="120" y="96" width="160" height="50" rx="8" fill="#151a23" stroke="#283042"/><rect x="128" y="104" width="144" height="16" rx="4" fill="#1b2130"/><text x="136" y="116" fill="#e8ebf2" font-size="10" font-family="system-ui">Capture selection to Tieline</text><text x="136" y="136" fill="#9aa3b8" font-size="10" font-family="system-ui">Capture image to Tieline</text></svg>
+      <h3>Clip</h3>
+      <p>Select text, right-click a photo, or grab the whole page. Paste or drop images straight into the capture window.</p>
+    </div>
+    <div class="step">
+      <svg viewBox="0 0 320 180" role="img" aria-label="Suggested names with checkboxes and a works at connection"><rect x="20" y="22" width="280" height="136" rx="10" fill="#0d1016" stroke="#283042"/><g font-family="system-ui" font-size="11"><rect x="36" y="38" width="12" height="12" rx="3" fill="#6ea8fe"/><text x="56" y="48" fill="#e8ebf2">Ava Lindqvist</text><text x="230" y="48" fill="#9aa3b8">person</text><rect x="36" y="60" width="12" height="12" rx="3" fill="#6ea8fe"/><text x="56" y="70" fill="#e8ebf2">Brightline Capital LLC</text><text x="230" y="70" fill="#9aa3b8">org</text><rect x="36.5" y="82.5" width="11" height="11" rx="3" fill="none" stroke="#283042"/><text x="56" y="92" fill="#9aa3b8">Field Robotics</text><text x="230" y="92" fill="#9aa3b8">topic</text><rect x="36" y="110" width="248" height="30" rx="7" fill="#151a23" stroke="#283042"/><text x="48" y="129" fill="#e8ebf2">Ava → works_at → Brightline</text></g><circle cx="270" cy="125" r="6" fill="#63c58a"/></svg>
+      <h3>Confirm</h3>
+      <p>Tieline suggests the people and companies it spots. You tick the ones that matter and say how they connect.</p>
+    </div>
+    <div class="step">
+      <svg viewBox="0 0 320 180" role="img" aria-label="A small network with a highlighted route"><rect x="20" y="22" width="280" height="136" rx="10" fill="#0d1016" stroke="#283042"/><g stroke="#3a4358" stroke-width="2"><line x1="60" y1="120" x2="120" y2="70"/><line x1="120" y1="70" x2="200" y2="96"/><line x1="200" y1="96" x2="262" y2="56"/><line x1="120" y1="70" x2="170" y2="138"/><line x1="200" y1="96" x2="250" y2="134"/></g><g stroke="#ff7a6b" stroke-width="3"><line x1="60" y1="120" x2="120" y2="70"/><line x1="120" y1="70" x2="200" y2="96"/><line x1="200" y1="96" x2="262" y2="56"/></g><circle cx="60" cy="120" r="11" fill="#e8ebf2"/><circle cx="120" cy="70" r="9" fill="#6ea8fe"/><circle cx="200" cy="96" r="9" fill="#f2b84b"/><circle cx="262" cy="56" r="9" fill="#6ea8fe"/><circle cx="170" cy="138" r="7" fill="#63c58a"/><circle cx="250" cy="134" r="7" fill="#c38bf2"/></svg>
+      <h3>See the way in</h3>
+      <p>Explore the live map, open any person to see every source and photo, and find the warmest introduction path.</p>
+    </div>
+  </div>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <h2>Built for people you actually work with.</h2>
+  <p class="sub">Everything in the beta today.</p>
+  <div class="feat">
+    <div><h3><span class="k" style="background:var(--person)"></span>Photos that behave</h3><p>Headshots, business cards, screenshots. Location and camera metadata are stripped before anything is stored.</p></div>
+    <div><h3><span class="k" style="background:var(--route)"></span>Warm-intro routes</h3><p>Ties are scored: declared links outweigh co-mentions, and old evidence fades, so routes favour who you know now.</p></div>
+    <div><h3><span class="k" style="background:var(--topic)"></span>Obsidian vault export</h3><p>One note per person and company, wikilinked, with photos embedded. Obsidian's graph becomes your map.</p></div>
+    <div><h3><span class="k" style="background:var(--org)"></span>Source on every fact</h3><p>Each connection keeps the page and date it came from. No mystery data, no guessed links.</p></div>
+    <div><h3><span class="k" style="background:var(--place)"></span>Forget in one click</h3><p>Remove a person and everything only about them. Set a retention window and old captures age out.</p></div>
+    <div><h3><span class="k" style="background:var(--mute)"></span>Yours, offline</h3><p>A small local server and a SQLite file. No account, no cloud, no telemetry. Python standard library only.</p></div>
+  </div>
+</div></section>
+
+<section class="band" id="start"><div class="wrap start">
+  <div>
+    <h2>Running in about two minutes.</h2>
+    <p class="sub" style="margin-bottom:24px">Needs Python 3.11 or newer and Chrome, Edge, Brave or Firefox.</p>
+    <ol class="checks">
+      <li><span class="tick">1</span><div><b>Install and start it</b><span>Commands for your system are on the right.</span></div></li>
+      <li><span class="tick">2</span><div><b>Open the map</b><span>Visit 127.0.0.1:8765, paste the token, and press <i>Try it with sample data</i> to look around.</span></div></li>
+      <li><span class="tick">3</span><div><b>Add the extension</b><span>Download the repo, then load the <code>extension</code> folder: chrome://extensions → Developer mode → Load unpacked. In Firefox use about:debugging.</span></div></li>
+      <li><span class="tick">4</span><div><b>Clip your first person</b><span>Select a name on any page, right-click, Capture selection to Tieline.</span></div></li>
+    </ol>
+  </div>
+  <div>
+    <div class="tabs" role="tablist" id="tabs"></div>
+    <div class="cmds" id="cmds"></div>
+  </div>
+</div></section>
+
+<section class="band" id="privacy"><div class="wrap">
+  <h2>What Tieline will not do.</h2>
+  <p class="sub">Guardrails are part of the product, not settings you have to find.</p>
+  <ul class="no">
+    <li>Crawl sites or collect anything you did not click on.</li>
+    <li>Send your data anywhere. The server listens on this machine only, behind a token.</li>
+    <li>Keep ID numbers or card numbers. They are redacted before storage.</li>
+    <li>Quietly file health, religion, politics or similar details. Those are flagged, kept out of exports, or blocked if you choose.</li>
+    <li>Keep the GPS location hidden in a phone photo.</li>
+    <li>Guess who someone is. You confirm every person a clip is about.</li>
+  </ul>
+</div></section>
+
+<section class="band"><div class="wrap betaband">
+  <div>
+    <h2>It's a beta. Here's what that means.</h2>
+    <p class="sub" style="margin:0">The core is covered by automated tests and an end-to-end browser run. Some edges are rough, and the data format may still change; upgrades migrate your data automatically.</p>
+  </div>
+  <div>
+    <ul>
+      <li>Name suggestions use patterns, not AI, so you will untick a few.</li>
+      <li>The extension installs as an unpacked developer extension for now.</li>
+      <li>Safari is not supported yet.</li>
+      <li>iPhone HEIC photos work where your browser can display them; otherwise save them as JPEG.</li>
+    </ul>
+    <p style="margin:16px 0 0">Found something? <a href="https://github.com/bnvac/osintproject/issues">Open an issue on GitHub</a>.</p>
+  </div>
+</div></section>
+
+<section class="band" style="border-bottom:0"><div class="wrap closing">
+  <h2>You already read about the people who matter.<br>Give them a map.</h2>
+  <a class="btn go" href="#start">Get the beta</a>
+</div></section>
+
+<footer><div class="wrap">
+  <span>Tieline <span class="beta">Beta</span> · code and issues on <a href="https://github.com/bnvac/osintproject">GitHub</a></span>
+  <span>Names in the demo are fictional.</span>
+</div></footer>
+
+<script>
+{
+const C = { person: "#6ea8fe", org: "#f2b84b", place: "#63c58a", topic: "#c38bf2", you: "#e8ebf2", route: "#ff7a6b" };
+const N = [
+  ["You", "you"], ["Maya Chen", "person"], ["Hannah Becker", "person"], ["Lucas Ferreira", "person"], ["Theo Okafor", "person"],
+  ["Sam Rivera", "person"], ["Priya Raman", "person"], ["Northwind Labs", "org"], ["Kestrel Robotics", "org"],
+  ["Harbor & Pine", "org"], ["Brightline Capital", "org"], ["Boston", "place"], ["Field Robotics", "topic"], ["Ava Lindqvist", "person"],
+];
+const E = [
+  ["You", "Maya Chen", "knows", 5], ["You", "Hannah Becker", "knows", 3], ["Maya Chen", "Northwind Labs", "works at", 4],
+  ["Hannah Becker", "Northwind Labs", "advises", 3], ["Maya Chen", "Lucas Ferreira", "knows", 3], ["Lucas Ferreira", "Kestrel Robotics", "client of", 2.5],
+  ["Theo Okafor", "Kestrel Robotics", "founded", 4], ["Sam Rivera", "Theo Okafor", "reports to", 4], ["Sam Rivera", "Kestrel Robotics", "works at", 3],
+  ["Priya Raman", "Harbor & Pine", "works at", 4], ["Harbor & Pine", "Kestrel Robotics", "invested in", 3], ["Priya Raman", "Kestrel Robotics", "board", 3],
+  ["Brightline Capital", "Northwind Labs", "invested in", 3], ["Lucas Ferreira", "Boston", "met at", 1], ["Maya Chen", "Boston", "met at", 1],
+  ["Lucas Ferreira", "Field Robotics", "topic", 1], ["Ava Lindqvist", "Brightline Capital", "works at", 4],
+  ["Ava Lindqvist", "Priya Raman", "knows", 2], ["Ava Lindqvist", "Field Robotics", "topic", 1], ["You", "Ava Lindqvist", "met", 1.5],
+];
+const LATE = "Ava Lindqvist"; // arrives through the capture animation
+const canvas = document.getElementById("map"), ctx = canvas.getContext("2d");
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const nodes = N.map(([name, kind], i) => ({ name, kind, x: Math.cos(i * 2.4) * 160, y: Math.sin(i * 2.4) * 120, vx: 0, vy: 0,
+  on: name !== LATE, pop: 0, pic: kind === "person" ? avatar(name) : null }));
+const by = Object.fromEntries(nodes.map((n) => [n.name, n]));
+const edges = E.map(([a, b, t, w]) => ({ a: by[a], b: by[b], t, w }));
+let route = [], alpha = 1, W = 0, H = 0, hover = null;
+
+function hash(s) { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function avatar(name) {
+  const h = hash(name), cv = document.createElement("canvas"); cv.width = cv.height = 5;
+  const g = cv.getContext("2d"), fg = ["#6ea8fe", "#f2b84b", "#63c58a", "#c38bf2", "#ff8585", "#5eccd6"][h % 6];
+  g.fillStyle = "#171b24"; g.fillRect(0, 0, 5, 5); g.fillStyle = fg;
+  for (let y = 0; y < 5; y++) for (let x = 0; x < 3; x++) if ((h >> (y * 3 + x + 3)) & 1) { g.fillRect(x, y, 1, 1); g.fillRect(4 - x, y, 1, 1); }
+  return cv;
+}
+function live() { return edges.filter((e) => e.a.on && e.b.on); }
+function strongest(from, to) {
+  const dist = new Map([[from, 0]]), prev = new Map(), todo = new Set(nodes.filter((n) => n.on));
+  while (todo.size) {
+    let u = null; for (const n of todo) if (dist.has(n) && (u === null || dist.get(n) < dist.get(u))) u = n;
+    if (!u) break; todo.delete(u); if (u === to) break;
+    for (const e of live()) { const v = e.a === u ? e.b : e.b === u ? e.a : null; if (!v || !todo.has(v)) continue;
+      const d = dist.get(u) + 1 / e.w; if (d < (dist.get(v) ?? Infinity)) { dist.set(v, d); prev.set(v, [u, e]); } }
+  }
+  if (!prev.has(to)) return [];
+  const out = [[to, null]]; let cur = to;
+  while (cur !== from) { const [p, e] = prev.get(cur); out.unshift([p, e]); cur = p; }
+  return out;
+}
+function setRoute(name) {
+  const steps = strongest(by.You, by[name]);
+  route = steps.map(([n]) => n);
+  const ol = document.getElementById("path"); ol.replaceChildren();
+  steps.forEach(([n, e], i) => {
+    const li = document.createElement("li"), dot = document.createElement("span"), nm = document.createElement("span");
+    dot.className = "dot"; dot.style.background = C[n.kind]; nm.textContent = n.name;
+    li.append(dot, nm);
+    if (e) { const via = document.createElement("span"); via.className = "via"; via.textContent = e.t; li.append(via); }
+    ol.append(li);
+  });
+  if (!steps.length) { const li = document.createElement("li"); li.textContent = "No route yet."; ol.append(li); }
+  alpha = Math.max(alpha, 0.3);
+}
+function fillTargets() {
+  const sel = document.getElementById("target"), keep = sel.value || "Theo Okafor";
+  sel.replaceChildren(...nodes.filter((n) => n.on && n.kind === "person").map((n) => { const o = document.createElement("option"); o.textContent = n.name; return o; }));
+  sel.value = nodes.some((n) => n.name === keep && n.on) ? keep : "Theo Okafor";
+  setRoute(sel.value);
+}
+document.getElementById("target").addEventListener("change", (ev) => setRoute(ev.target.value));
+
+function size() {
+  const r = canvas.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  W = r.width; H = r.height; canvas.width = W * dpr; canvas.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+const ro = new ResizeObserver(() => { size(); alpha = Math.max(alpha, 0.4); });
+ro.observe(canvas);
+
+// Free space for the network: clear of the copy, the clip card and the route card.
+function region() {
+  if (W > 1000) return { x0: Math.max(W * 0.5, 640), x1: W - 24, y0: 24, y1: H - 330 };
+  if (W > 760) return { x0: 24, x1: W - 340, y0: H * 0.5, y1: H - 24 };
+  return { x0: 12, x1: W - 12, y0: 12, y1: H - 12 };
+}
+const view = { x: 0, y: 0, k: 1, ready: false };
+function fit() { // ease the view so every visible node (and its label) stays on screen
+  const vis = nodes.filter((n) => n.on); if (!vis.length || !W) return view;
+  let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+  for (const n of vis) { a = Math.min(a, n.x); c = Math.max(c, n.x); b = Math.min(b, n.y); d = Math.max(d, n.y); }
+  const Q = region(), R = { x0: Q.x0 + 60, x1: Q.x1 - 60, y0: Q.y0 + 20, y1: Q.y1 - 34 }; // room for labels, in pixels
+  const k = Math.min((R.x1 - R.x0) / Math.max(c - a, 1), (R.y1 - R.y0) / Math.max(d - b, 1), 1.6);
+  const t = { k, x: (R.x0 + R.x1) / 2 - k * (a + c) / 2, y: (R.y0 + R.y1) / 2 - k * (b + d) / 2 };
+  const e = view.ready && !reduce ? 0.08 : 1;
+  view.k += (t.k - view.k) * e; view.x += (t.x - view.x) * e; view.y += (t.y - view.y) * e; view.ready = true;
+  return view;
+}
+function tick() {
+  const vis = nodes.filter((n) => n.on), spread = 1;
+  for (let i = 0; i < vis.length; i++) for (let j = i + 1; j < vis.length; j++) {
+    const a = vis[i], b = vis[j]; let dx = b.x - a.x, dy = b.y - a.y; const d2 = dx * dx + dy * dy || 1, f = 520 * spread / d2;
+    dx *= f; dy *= f; a.vx -= dx; a.vy -= dy; b.vx += dx; b.vy += dy;
+  }
+  for (const e of live()) {
+    const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y, d = Math.hypot(dx, dy) || 1, f = (d - (70 + 40 / e.w) * spread) * 0.03;
+    e.a.vx += dx / d * f; e.a.vy += dy / d * f; e.b.vx -= dx / d * f; e.b.vy -= dy / d * f;
+  }
+  for (const n of vis) {
+    n.vx -= n.x * 0.004; n.vy -= n.y * 0.006;
+    n.x += n.vx * alpha; n.y += n.vy * alpha; n.vx *= 0.55; n.vy *= 0.55;
+    n.pop = Math.min(1, n.pop + 0.05);
+  }
+  alpha = Math.max(alpha * 0.985, reduce ? 0 : 0.012);
+  draw(fit());
+}
+function draw(v) {
+  ctx.clearRect(0, 0, W, H);
+  const R = region(), cx = (R.x0 + R.x1) / 2, cy = (R.y0 + R.y1) / 2;
+  const g = ctx.createRadialGradient(cx, cy, 10, cx, cy, Math.max(W, H) * 0.7);
+  g.addColorStop(0, "#151b28"); g.addColorStop(1, "#0d1016"); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  const X = (n) => v.x + n.x * v.k, Y = (n) => v.y + n.y * v.k;
+  ctx.save();
+  const onRoute = new Set(route.slice(1).map((n, i) => route[i].name + "|" + n.name));
+  for (const e of live()) {
+    const hot = onRoute.has(e.a.name + "|" + e.b.name) || onRoute.has(e.b.name + "|" + e.a.name);
+    const near = hover && (e.a === hover || e.b === hover);
+    ctx.strokeStyle = hot ? C.route : near ? "#7d879e" : "#2c3447";
+    ctx.lineWidth = hot ? 3 : 0.8 + Math.log1p(e.w) * 0.8;
+    ctx.globalAlpha = Math.min(e.a.pop, e.b.pop);
+    ctx.beginPath(); ctx.moveTo(X(e.a), Y(e.a)); ctx.lineTo(X(e.b), Y(e.b)); ctx.stroke();
+  }
+  for (const n of nodes) {
+    if (!n.on) continue;
+    const x = X(n), y = Y(n);
+    const r = (n.kind === "you" ? 15 : n.pic ? 13 : 8) * (0.4 + 0.6 * n.pop);
+    ctx.globalAlpha = n.pop;
+    ctx.fillStyle = C[n.kind]; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    if (n.pic) {
+      ctx.save(); ctx.beginPath(); ctx.arc(x, y, r - 2, 0, Math.PI * 2); ctx.clip();
+      ctx.imageSmoothingEnabled = false; ctx.drawImage(n.pic, x - r, y - r, r * 2, r * 2); ctx.restore();
+    }
+    if (route.includes(n)) { ctx.strokeStyle = C.route; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(x, y, r + 3, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.font = `${n.kind === "you" ? 600 : 400} 13px system-ui, -apple-system, "Segoe UI", sans-serif`;
+    ctx.textAlign = "center"; ctx.lineWidth = 4; ctx.strokeStyle = "#0d1016"; ctx.fillStyle = route.includes(n) || n === hover ? "#ffffff" : "#c9cfdd";
+    if (W > 760 || n.kind === "you" || route.includes(n) || n === hover) { ctx.strokeText(n.name, x, y + r + 15); ctx.fillText(n.name, x, y + r + 15); }
+  }
+  ctx.restore(); ctx.globalAlpha = 1;
+}
+canvas.addEventListener("pointermove", (ev) => {
+  const r = canvas.getBoundingClientRect(), x = (ev.clientX - r.left - view.x) / view.k, y = (ev.clientY - r.top - view.y) / view.k;
+  hover = nodes.find((n) => n.on && Math.hypot(n.x - x, n.y - y) < 18 / view.k) || null; // x, y are in layout units
+  canvas.style.cursor = hover && hover.kind === "person" ? "pointer" : "default";
+});
+canvas.addEventListener("click", () => {
+  if (hover && hover.kind === "person") { document.getElementById("target").value = hover.name; setRoute(hover.name); }
+});
+
+// The capture moment: select a name, right-click, it joins the map.
+function capture() {
+  const clip = document.getElementById("clip"), done = document.getElementById("done");
+  const add = () => { by[LATE].on = true; by[LATE].pop = 0; by[LATE].x = -40; by[LATE].y = 140; alpha = 1;
+    done.textContent = "Saved: Ava Lindqvist → works at Brightline Capital"; fillTargets(); };
+  if (reduce || getComputedStyle(clip).display === "none") return add();
+  setTimeout(() => clip.classList.add("sel"), 900);
+  setTimeout(() => clip.classList.add("menuon"), 1700);
+  setTimeout(() => { clip.classList.remove("menuon"); add(); }, 2900);
+}
+
+// Install commands per system.
+const REPO = "git+https://github.com/bnvac/osintproject";
+const OS = {
+  macOS: [["Install (needs Homebrew)", "brew install pipx && pipx install " + REPO], ["Start", "tieline serve"], ["Print your token (second terminal)", "tieline token"]],
+  Windows: [["Install (PowerShell, needs Python from python.org)", "py -m pip install --user pipx; py -m pipx install " + REPO], ["Start", "tieline serve"], ["Print your token (second window)", "tieline token"]],
+  Linux: [["Install", "pipx install " + REPO], ["Start", "tieline serve"], ["Print your token (second terminal)", "tieline token"]],
+  NixOS: [["Run straight from the flake", "nix run github:bnvac/osintproject -- serve"], ["Print your token", "nix run github:bnvac/osintproject -- token"], ["Or as a service", "services.tieline.enable = true;"]],
+};
+const tabs = document.getElementById("tabs"), cmds = document.getElementById("cmds");
+function showOS(name) {
+  for (const b of tabs.children) b.setAttribute("aria-selected", String(b.textContent === name));
+  cmds.replaceChildren(...OS[name].map(([what, text]) => {
+    const box = document.createElement("div"), lab = document.createElement("div"), code = document.createElement("code"), btn = document.createElement("button");
+    box.className = "cmd"; lab.className = "what"; lab.textContent = what; code.textContent = text; btn.textContent = "Copy"; btn.type = "button";
+    btn.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(text); btn.textContent = "Copied"; }
+      catch { const s = getSelection(), rg = document.createRange(); rg.selectNodeContents(code); s.removeAllRanges(); s.addRange(rg); btn.textContent = "Selected"; }
+      setTimeout(() => { btn.textContent = "Copy"; }, 1600);
+    });
+    box.append(lab, code, btn); return box;
+  }));
+}
+for (const name of Object.keys(OS)) {
+  const b = document.createElement("button"); b.type = "button"; b.role = "tab"; b.textContent = name;
+  b.addEventListener("click", () => showOS(name)); tabs.append(b);
+}
+const ua = navigator.userAgent;
+showOS(/Windows/.test(ua) ? "Windows" : /Mac OS X/.test(ua) ? "macOS" : "Linux");
+
+size(); fillTargets();
+(function frame() { tick(); requestAnimationFrame(frame); })();
+capture();
+}
+</script>
+</body>
+</html>

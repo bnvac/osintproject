@@ -16,6 +16,13 @@
     <label class="inline"><input type="checkbox" id="shot"> Screenshot</label>
   </div>
 
+  <h3>Photos <span class="muted small-note">paste, drop, or add files</span></h3>
+  <div id="photos" class="photos"></div>
+  <div class="row">
+    <button id="addphotos" type="button">Add photos…</button>
+    <input type="file" id="file" accept="image/*,.heic,.heif,.avif" multiple hidden>
+  </div>
+
   <h3>Who / what is this about? <button id="rescan" type="button" class="small">Re-scan</button></h3>
   <div id="entities"></div>
   <div class="row">

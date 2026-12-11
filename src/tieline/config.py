@@ -9,6 +9,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import secrets
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -108,16 +109,31 @@ _CLI = {
 }
 
 
-def default_config_path(env: Mapping[str, str]) -> Path:
+def _home(env: Mapping[str, str]) -> Path:
+    return Path(env.get("HOME") or env.get("USERPROFILE") or "~").expanduser()
+
+
+def _platform_dir(env: Mapping[str, str], kind: str, platform: str) -> Path:
+    """Per-OS default for kind in {config, data, cache}. Explicit XDG_* vars always win."""
+    xdg = {"config": "XDG_CONFIG_HOME", "data": "XDG_DATA_HOME", "cache": "XDG_CACHE_HOME"}[kind]
+    if env.get(xdg):
+        return Path(env[xdg]) / "tieline"
+    if platform == "win32":
+        roaming = Path(env.get("APPDATA") or _home(env) / "AppData" / "Roaming")
+        local = Path(env.get("LOCALAPPDATA") or _home(env) / "AppData" / "Local")
+        return {"config": roaming / "tieline", "data": local / "tieline", "cache": local / "tieline" / "cache"}[kind]
+    if platform == "darwin":
+        lib = _home(env) / "Library"
+        return {"config": lib / "Application Support" / "tieline", "data": lib / "Application Support" / "tieline",
+                "cache": lib / "Caches" / "tieline"}[kind]
+    fallback = {"config": ".config", "data": ".local/share", "cache": ".cache"}[kind]
+    return _home(env) / fallback / "tieline"
+
+
+def default_config_path(env: Mapping[str, str], platform: str | None = None) -> Path:
     if "TIELINE_CONFIG" in env:
         return Path(env["TIELINE_CONFIG"])
-    base = env.get("XDG_CONFIG_HOME") or str(Path(env.get("HOME", "~")).expanduser() / ".config")
-    return Path(base) / "tieline" / "config.toml"
-
-
-def _xdg(env: Mapping[str, str], var: str, fallback: str) -> Path:
-    base = env.get(var) or str(Path(env.get("HOME", "~")).expanduser() / fallback)
-    return Path(base) / "tieline"
+    return _platform_dir(env, "config", platform or sys.platform) / "config.toml"
 
 
 def _merge(raw: dict, section: str, key: str, value: Any) -> None:
@@ -129,17 +145,19 @@ def load_config(
     env: Mapping[str, str] | None = None,
     cli: Mapping[str, Any] | None = None,
     required: bool = False,
+    platform: str | None = None,
 ) -> Config:
     env = dict(os.environ) if env is None else env
+    platform = platform or sys.platform
     cli = cli or {}
-    path = Path(path) if path else default_config_path(env)
+    path = Path(path) if path else default_config_path(env, platform)
 
     raw: dict[str, dict[str, Any]] = {}
     errors: list[str] = []
 
     if path.exists():
         try:
-            raw = tomllib.loads(path.read_text())
+            raw = tomllib.loads(path.read_text(encoding="utf-8"))
         except OSError as e:
             raise ConfigError(f"{path}: cannot read config: {e.strerror}") from e
         except tomllib.TOMLDecodeError as e:
@@ -199,14 +217,14 @@ def load_config(
             host=s.get("host", "127.0.0.1"),
             port=s.get("port", 8765),
             allow_remote=s.get("allow_remote", False),
-            token_file=Path(s["token_file"]) if s.get("token_file") else None,
+            token_file=Path(s["token_file"]).expanduser() if s.get("token_file") else None,
             allowed_origin_schemes=tuple(s.get("allowed_origin_schemes", ServerConfig.allowed_origin_schemes)),
             max_body_bytes=s.get("max_body_bytes", ServerConfig.max_body_bytes),
         ),
         paths=PathsConfig(
-            data_dir=Path(p["data_dir"]) if p.get("data_dir") else _xdg(env, "XDG_DATA_HOME", ".local/share"),
-            cache_dir=Path(p["cache_dir"]) if p.get("cache_dir") else _xdg(env, "XDG_CACHE_HOME", ".cache"),
-            vault_dir=Path(p["vault_dir"]) if p.get("vault_dir") else None,
+            data_dir=Path(p["data_dir"]).expanduser() if p.get("data_dir") else _platform_dir(env, "data", platform),
+            cache_dir=Path(p["cache_dir"]).expanduser() if p.get("cache_dir") else _platform_dir(env, "cache", platform),
+            vault_dir=Path(p["vault_dir"]).expanduser() if p.get("vault_dir") else None,
         ),
         privacy=PrivacyConfig(**pr),
         scoring=ScoringConfig(**{k: float(v) for k, v in sc.items()}),
@@ -236,7 +254,7 @@ def resolve_token(cfg: Config, env: Mapping[str, str] | None = None) -> str:
         return env["TIELINE_TOKEN"].strip()
     if cfg.server.token_file is not None:
         try:
-            tok = cfg.server.token_file.read_text().strip()
+            tok = cfg.server.token_file.read_text(encoding="utf-8").strip()
         except OSError as e:
             raise ConfigError(f"cannot read token file {cfg.server.token_file}: {e.strerror}") from e
         if not tok:
@@ -244,10 +262,10 @@ def resolve_token(cfg: Config, env: Mapping[str, str] | None = None) -> str:
         return tok
     path = cfg.paths.data_dir / "token"
     if path.exists():
-        return path.read_text().strip()
+        return path.read_text(encoding="utf-8").strip()
     path.parent.mkdir(parents=True, exist_ok=True)
     tok = secrets.token_urlsafe(32)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as f:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(tok + "\n")
     return tok

@@ -6,8 +6,6 @@ extension origins (by scheme), so ordinary websites cannot read or write.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import hmac
 import importlib.resources
 import json
@@ -18,14 +16,16 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+from . import sample
 from .config import Config
 from .extract import extract_identifiers, redact_hard_identifiers, sensitive_categories, suggest_entities
+from .imaging import ImageError, decode_data_url, strip_metadata
 from .scoring import strongest_path, tie_strengths
 from .store import KINDS, Store
 from .vault import export_vault
 
 log = logging.getLogger("tieline.server")
-PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+MAX_IMAGES = 20
 
 
 class ApiError(Exception):
@@ -42,7 +42,8 @@ def build_graph(store: Store, cfg: Config, now: datetime | None = None) -> dict:
         half_life_days=cfg.scoring.half_life_days,
     )
     types = store.relation_types()
-    nodes = [{"id": e["id"], "name": e["name"], "kind": e["kind"], "mentions": e["mentions"]}
+    nodes = [{"id": e["id"], "name": e["name"], "kind": e["kind"], "mentions": e["mentions"],
+              "photo_image_id": e["photo_image_id"]}
              for e in store.list_entities()]
     edges = [{"source": a, "target": b, "strength": round(s, 4),
               "types": sorted(types.get((min(a, b), max(a, b)), ()))}
@@ -50,17 +51,23 @@ def build_graph(store: Store, cfg: Config, now: datetime | None = None) -> dict:
     return {"nodes": nodes, "edges": edges}
 
 
-def _decode_screenshot(value: str) -> bytes:
-    prefix = "data:image/png;base64,"
-    if not value.startswith(prefix):
-        raise ApiError(400, "screenshot must be a data:image/png;base64 URL")
+def prepare_image(item, default_role: str = "photo") -> dict:
+    """Decode a data: URL, verify the real format, strip EXIF/XMP/comments."""
+    if isinstance(item, str):
+        item = {"data": item}
+    if not isinstance(item, dict):
+        raise ApiError(400, "each image must be an object with a data: URL in 'data'")
     try:
-        data = base64.b64decode(value[len(prefix):], validate=True)
-    except (binascii.Error, ValueError):
-        raise ApiError(400, "screenshot is not valid base64") from None
-    if not data.startswith(PNG_MAGIC):
-        raise ApiError(400, "screenshot is not a PNG")
-    return data
+        mime, data = decode_data_url(item.get("data"))
+        data = strip_metadata(data, mime)
+    except ImageError as e:
+        raise ApiError(400, str(e)) from None
+    src = item.get("source_url")
+    entity = item.get("entity")
+    if src is not None and not isinstance(src, str) or entity is not None and not isinstance(entity, str):
+        raise ApiError(400, "image source_url and entity must be strings")
+    return {"data": data, "mime": mime, "role": item.get("role") or default_role,
+            "source_url": src or None, "entity": entity or None}
 
 
 def _str_list(v, name) -> list[str]:
@@ -99,7 +106,14 @@ def prepare_capture(payload: dict, cfg: Config) -> dict:
     if categories and cfg.privacy.sensitive_policy == "block":
         raise ApiError(422, f"capture touches sensitive categories: {', '.join(sorted(categories))}; policy is block")
 
-    shot = payload.get("screenshot")
+    raw_images = payload.get("images") or []
+    if not isinstance(raw_images, list):
+        raise ApiError(400, "images must be a list")
+    if payload.get("screenshot"):
+        raw_images = [*raw_images, {"data": payload["screenshot"], "role": "screenshot"}]
+    if len(raw_images) > MAX_IMAGES:
+        raise ApiError(400, f"at most {MAX_IMAGES} images per capture")
+    images = [prepare_image(i) for i in raw_images]
     return dict(
         url=url.strip(),
         title=fields["title"],
@@ -109,7 +123,7 @@ def prepare_capture(payload: dict, cfg: Config) -> dict:
         tags=_str_list(payload.get("tags"), "tags"),
         identifiers=extract_identifiers(fields["text"] + "\n" + fields["note"]),
         sensitive=sorted(categories),
-        screenshot=_decode_screenshot(shot) if shot else None,
+        images=images,
         entities=[{"name": e["name"], "kind": e["kind"]} for e in entities],
         relations=[{"src": r["src"], "dst": r["dst"], "type": str(r.get("type") or "related_to")} for r in relations],
     )
@@ -122,7 +136,7 @@ class TielineServer(ThreadingHTTPServer):
         self.cfg = cfg
         self.token = token
         self.lock = threading.Lock()
-        self.store = Store(cfg.paths.data_dir / "tieline.sqlite3", cfg.paths.data_dir / "screenshots")
+        self.store = Store(cfg.paths.data_dir / "tieline.sqlite3", cfg.paths.data_dir / "media")
         if cfg.privacy.retention_days:
             n = self.store.purge(cfg.privacy.retention_days)
             if n:
@@ -154,9 +168,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Max-Age", "600")
         self.send_header("Vary", "Origin")
 
-    def _send(self, status: int, body: bytes, ctype: str) -> None:
+    def _send(self, status: int, body: bytes, ctype: str, extra: dict | None = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", ctype)
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self._cors()
@@ -212,8 +228,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(e.status, {"error": str(e)})
         except ValueError as e:
             return self._json(400, {"error": str(e)})
+        except Exception:
+            log.exception("unhandled error on %s %s", self.command, "/".join(path.split("/")[:3]))
+            return self._json(500, {"error": "internal error; see server log"})
         if isinstance(obj, tuple):  # raw file
-            return self._send(status, obj[0], obj[1])
+            return self._send(status, obj[0], obj[1], {
+                "Content-Security-Policy": "default-src 'none'",
+                "Cache-Control": "private, max-age=86400",
+            })
         return self._json(status, obj)
 
     def _route(self, method: str, seg: list[str], q: dict):
@@ -264,12 +286,30 @@ class Handler(BaseHTTPRequestHandler):
                 if cap is None:
                     raise ApiError(404, "no such capture")
                 return 200, cap
-            case "GET", ["captures", cid, "screenshot"] if cid.isdigit():
-                cap = store.get_capture(int(cid))
-                if not cap or not cap["screenshot"]:
-                    raise ApiError(404, "no screenshot")
-                with open(cap["screenshot"], "rb") as f:
-                    return 200, (f.read(), "image/png")
+            case "GET", ["images", iid] if iid.isdigit():
+                found = store.image_file(int(iid))
+                if found is None or not found[0].exists():
+                    raise ApiError(404, "no such image")
+                return 200, (found[0].read_bytes(), found[1])
+            case "POST", ["entities", eid, "photo"]:
+                ent = store.get_entity(entity_id(eid))
+                if ent is None:
+                    raise ApiError(404, "no such entity")
+                b = self._body()
+                if "image_id" in b:
+                    iid = b["image_id"]
+                    if not isinstance(iid, int) or store.image_file(iid) is None:
+                        raise ApiError(404, "no such image")
+                    store.set_entity_photo(ent["id"], iid)
+                    return 200, {"image_id": iid}
+                image = prepare_image(b, default_role="photo")
+                image["entity"] = ent["name"]
+                filename = str(b.get("filename") or "photo")[:200]
+                result = store.add_capture(
+                    url=f"upload:{filename}", title=f"Photo of {ent['name']}", kind="upload",
+                    entities=[{"name": ent["name"], "kind": ent["kind"]}], images=[image],
+                )
+                return 201, {"capture_id": result["id"], "image_id": result["image_ids"][0]}
             case "GET", ["path"]:
                 a = store.find_entity((q.get("from") or [""])[0])
                 b = store.find_entity((q.get("to") or [""])[0])
@@ -280,6 +320,12 @@ class Handler(BaseHTTPRequestHandler):
                 ids = strongest_path(strengths, a, b)
                 byid = {n["id"]: n for n in g["nodes"]}
                 return 200, {"path": [byid[i] for i in ids] if ids else None}
+            case "GET", ["sample"]:
+                return 200, {"loaded": sample.sample_loaded(store)}
+            case "POST", ["sample"]:
+                return 201, {"captures": sample.load_sample(store)}
+            case "DELETE", ["sample"]:
+                return 200, {"captures_removed": sample.clear_sample(store)}
             case "POST", ["export"]:
                 if cfg.paths.vault_dir is None:
                     raise ApiError(400, "paths.vault_dir is not configured")

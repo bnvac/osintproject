@@ -1,12 +1,31 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const standalone = new URLSearchParams(location.search).has("draft");
-const state = { url: "", title: "", kind: "selection", screenshot: null, tabId: null, windowId: null,
-                entities: [], relations: [] };
+const isFirefox = typeof globalThis.browser !== "undefined" && !!globalThis.browser.runtime?.getBrowserInfo;
+const MAX_UPLOAD = 14_000_000;
+const state = { url: "", title: "", kind: "selection", tabId: null, windowId: null,
+                entities: [], relations: [], images: [] };
 
 function setMsg(text, isError = false) {
   $("msg").textContent = text;
   $("msg").className = isError ? "error" : "muted";
+}
+
+async function addImage(source, extra = {}) {
+  try {
+    const norm = await normalizeImage(source, { crop: extra.crop || null });
+    state.images.push({ ...norm, role: extra.role || "photo", source_url: extra.source_url || "", entity: extra.entity || "" });
+    renderPhotos();
+  } catch (e) {
+    setMsg(e.message, true);
+  }
+}
+
+async function addFiles(files) {
+  if (!files.length) return;
+  setMsg(`Reading ${files.length} image${files.length > 1 ? "s" : ""}…`);
+  for (const f of files) await addImage(f, { source_url: "" });
+  if (!$("msg").classList.contains("error")) setMsg("");
 }
 
 async function loadDraft() {
@@ -14,12 +33,16 @@ async function loadDraft() {
     const { draft } = await ext.storage.session.get("draft");
     await ext.storage.session.remove("draft");
     if (!draft) throw new Error("Nothing to capture.");
-    Object.assign(state, { url: draft.url, title: draft.title, kind: draft.kind, screenshot: draft.screenshot });
+    Object.assign(state, { url: draft.url, title: draft.title, kind: draft.kind });
     $("text").value = draft.text || "";
-    $("shot").checked = Boolean(draft.screenshot);
-    $("shot").disabled = true;
+    $("note").value = draft.note || "";
+    $("tags").value = draft.tags || "";
+    state.entities = draft.entities || [];
+    state.relations = draft.relations || [];
+    $("shot").closest("label").hidden = true;
     $("usepage").hidden = true;
-    if (draft.screenshotError) setMsg("Screenshot failed: " + draft.screenshotError, true);
+    for (const im of draft.images || []) await addImage(im.data, im);
+    if (draft.error) setMsg(draft.error, true);
     return;
   }
   const [tab] = await ext.tabs.query({ active: true, currentWindow: true });
@@ -31,9 +54,38 @@ async function loadDraft() {
   state.kind = $("text").value ? "selection" : "page";
 }
 
+// Firefox closes toolbar popups when a file dialog opens, so continue in a window there.
+async function popOut() {
+  const draft = {
+    url: state.url, title: state.title, kind: state.kind, text: $("text").value, note: $("note").value,
+    tags: $("tags").value, entities: state.entities, relations: state.relations,
+    images: state.images.map(({ data, role, source_url, entity }) => ({ data, role, source_url, entity })),
+  };
+  await ext.storage.session.set({ draft });
+  await ext.windows.create({ url: ext.runtime.getURL("capture.html?draft=1"), type: "popup", width: 480, height: 760 });
+  window.close();
+}
+
 function renderSource() {
   $("kind").textContent = state.kind;
   $("source").replaceChildren(el("div", { class: "title" }, state.title || "(untitled)"), el("div", { class: "url" }, state.url));
+}
+
+function chosen() { return state.entities.filter((e) => e.on && e.name); }
+
+function renderPhotos() {
+  const names = chosen().map((e) => e.name);
+  for (const im of state.images) if (im.entity && !names.includes(im.entity)) im.entity = "";
+  $("photos").replaceChildren(...state.images.map((im, i) => el("div", { class: "photo" },
+    el("img", { src: im.data, alt: "", title: `${im.width}×${im.height}` }),
+    el("select", { title: "What kind of image", onchange: (ev) => { im.role = ev.target.value; } },
+      ...["photo", "screenshot"].map((r) => el("option", { selected: r === im.role }, r))),
+    el("select", { title: "Use as profile photo of…", onchange: (ev) => { im.entity = ev.target.value; } },
+      el("option", { value: "" }, "not a profile photo"),
+      ...names.map((n) => el("option", { value: n, selected: n === im.entity }, "profile: " + n))),
+    el("button", { type: "button", class: "small remove", title: "Remove",
+      onclick: () => { state.images.splice(i, 1); renderPhotos(); } }, "×"),
+  )));
 }
 
 function renderEntities() {
@@ -49,8 +101,6 @@ function renderEntities() {
   renderRelationPickers();
 }
 
-function chosen() { return state.entities.filter((e) => e.on && e.name); }
-
 function renderRelationPickers() {
   const opts = () => chosen().map((e) => el("option", {}, e.name));
   $("rsrc").replaceChildren(...opts());
@@ -60,6 +110,7 @@ function renderRelationPickers() {
   $("relations").replaceChildren(...state.relations.map((r, i) => el("div", { class: "rel" },
     `${r.src} → ${r.type} → ${r.dst} `,
     el("button", { type: "button", class: "small", onclick: () => { state.relations.splice(i, 1); renderRelationPickers(); } }, "×"))));
+  renderPhotos();
 }
 
 async function scan() {
@@ -89,6 +140,19 @@ $("usepage").addEventListener("click", async () => {
     state.kind = "page"; renderSource(); scan();
   } catch (e) { setMsg("Cannot read this page: " + e.message, true); }
 });
+$("addphotos").addEventListener("click", () => (isFirefox && !standalone ? popOut() : $("file").click()));
+$("file").addEventListener("change", async (ev) => { await addFiles([...ev.target.files]); ev.target.value = ""; });
+document.addEventListener("paste", (ev) => {
+  const files = imageFilesFrom(ev.clipboardData);
+  if (files.length) { ev.preventDefault(); addFiles(files); }
+});
+document.addEventListener("dragover", (ev) => { ev.preventDefault(); document.body.classList.add("dropping"); });
+document.addEventListener("dragleave", (ev) => { if (!ev.relatedTarget) document.body.classList.remove("dropping"); });
+document.addEventListener("drop", (ev) => {
+  ev.preventDefault();
+  document.body.classList.remove("dropping");
+  addFiles(imageFilesFrom(ev.dataTransfer));
+});
 $("rescan").addEventListener("click", scan);
 $("addent").addEventListener("click", () => {
   const name = $("newname").value.trim();
@@ -109,19 +173,23 @@ $("save").addEventListener("click", async () => {
   $("save").disabled = true;
   setMsg("Saving…");
   try {
-    let screenshot = state.screenshot;
+    const images = state.images.map(({ data, role, source_url, entity }) => ({ data, role, source_url, entity }));
     if (!standalone && $("shot").checked) {
-      screenshot = await ext.tabs.captureVisibleTab(state.windowId, { format: "png" });
+      const shot = await normalizeImage(await ext.tabs.captureVisibleTab(state.windowId, { format: "png" }));
+      images.push({ data: shot.data, role: "screenshot" });
     }
+    const size = images.reduce((n, im) => n + im.data.length, 0);
+    if (size > MAX_UPLOAD) throw new Error(`Images total ${(size / 1e6).toFixed(1)} MB; remove some (limit ~14 MB per capture).`);
     const body = {
       url: state.url, title: state.title, kind: state.kind, text: $("text").value, note: $("note").value,
       tags: $("tags").value.split(",").map((t) => t.trim()).filter(Boolean),
       entities: chosen().map(({ name, kind }) => ({ name, kind })),
       relations: state.relations,
-      screenshot: screenshot || undefined,
+      images,
     };
     const r = await api("/api/captures", { method: "POST", body });
-    setMsg(`Saved capture #${r.id} (${Object.keys(r.entity_ids).length} entities).`);
+    const n = r.image_ids?.length || 0;
+    setMsg(`Saved capture #${r.id} (${Object.keys(r.entity_ids).length} entities${n ? `, ${n} image${n > 1 ? "s" : ""}` : ""}).`);
     setTimeout(() => window.close(), 900);
   } catch (e) {
     setMsg(e.message, true);

@@ -15,6 +15,9 @@ from pathlib import Path
 from typing import Any, Iterable
 
 KINDS = ("person", "org", "place", "topic")
+IMAGE_ROLES = ("photo", "screenshot")
+IMAGE_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}
+SCHEMA_VERSION = 1
 
 _SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -28,7 +31,7 @@ CREATE TABLE IF NOT EXISTS captures (
     tags TEXT NOT NULL DEFAULT '[]',
     identifiers TEXT NOT NULL DEFAULT '{}',
     sensitive TEXT NOT NULL DEFAULT '[]',
-    screenshot TEXT,
+    screenshot TEXT,  -- v0 only; migrated into images
     captured_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS entities (
@@ -37,7 +40,17 @@ CREATE TABLE IF NOT EXISTS entities (
     name TEXT NOT NULL,
     key TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    photo_image_id INTEGER REFERENCES images(id) ON DELETE SET NULL,
     UNIQUE (kind, key)
+);
+CREATE TABLE IF NOT EXISTS images (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,  -- ids are URLs that browsers cache: never reuse one
+    capture_id INTEGER NOT NULL REFERENCES captures(id) ON DELETE CASCADE,
+    sha TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    role TEXT NOT NULL,
+    source_url TEXT,
+    created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS aliases (
     entity_id INTEGER NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
@@ -61,6 +74,8 @@ CREATE TABLE IF NOT EXISTS relations (
 CREATE INDEX IF NOT EXISTS mentions_entity ON mentions(entity_id);
 CREATE INDEX IF NOT EXISTS relations_src ON relations(src);
 CREATE INDEX IF NOT EXISTS relations_dst ON relations(dst);
+CREATE INDEX IF NOT EXISTS images_capture ON images(capture_id);
+CREATE INDEX IF NOT EXISTS images_sha ON images(sha);
 """
 
 
@@ -77,13 +92,35 @@ def _now() -> datetime:
 
 
 class Store:
-    def __init__(self, db_path: Path, screenshot_dir: Path):
+    def __init__(self, db_path: Path, media_dir: Path):
         self.db_path = Path(db_path)
-        self.screenshot_dir = Path(screenshot_dir)
+        self.media_dir = Path(media_dir)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.db_path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
+        self._migrate()
+
+    def _migrate(self) -> None:
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if version >= SCHEMA_VERSION:
+            self.db.execute("PRAGMA foreign_keys = ON")
+            return
+        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(entities)")}
+        if cols and "photo_image_id" not in cols:
+            self.db.execute("ALTER TABLE entities ADD COLUMN photo_image_id INTEGER REFERENCES images(id) ON DELETE SET NULL")
         self.db.executescript(_SCHEMA)
+        with self.db:
+            for row in self.db.execute("SELECT id, screenshot, captured_at FROM captures WHERE screenshot IS NOT NULL").fetchall():
+                legacy = Path(row["screenshot"])
+                if legacy.exists():
+                    sha = self._write_media(legacy.read_bytes(), "image/png")
+                    self.db.execute(
+                        "INSERT INTO images (capture_id, sha, mime, role, source_url, created_at) VALUES (?,?,?,?,?,?)",
+                        (row["id"], sha, "image/png", "screenshot", None, row["captured_at"]))
+                    if legacy != self._media_path(sha, "image/png"):
+                        legacy.unlink()
+                self.db.execute("UPDATE captures SET screenshot=NULL WHERE id=?", (row["id"],))
+            self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def close(self) -> None:
         self.db.close()
@@ -101,7 +138,7 @@ class Store:
         tags: Iterable[str] = (),
         identifiers: dict | None = None,
         sensitive: Iterable[str] = (),
-        screenshot: bytes | None = None,
+        images: list[dict] = (),
         entities: list[dict] = (),
         relations: list[dict] = (),
         captured_at: datetime | None = None,
@@ -111,15 +148,20 @@ class Store:
                 raise ValueError(f"entity {e.get('name')!r}: kind must be one of {', '.join(KINDS)}")
             if not normalize(e.get("name", "")):
                 raise ValueError("entity name must not be empty")
+        for im in images:
+            if im.get("role", "photo") not in IMAGE_ROLES:
+                raise ValueError(f"image role must be one of {', '.join(IMAGE_ROLES)}")
+            if im.get("mime") not in IMAGE_EXT:
+                raise ValueError(f"image type must be one of {', '.join(IMAGE_EXT)}")
         when = _iso(captured_at or _now())
-        shot_path = self._save_screenshot(screenshot) if screenshot else None
+        written: list[Path] = []
         try:
             with self.db:
                 cur = self.db.execute(
-                    "INSERT INTO captures (url, title, text, note, kind, tags, identifiers, sensitive, screenshot, captured_at)"
-                    " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO captures (url, title, text, note, kind, tags, identifiers, sensitive, captured_at)"
+                    " VALUES (?,?,?,?,?,?,?,?,?)",
                     (url, title, text, note, kind, json.dumps(list(tags)), json.dumps(identifiers or {}),
-                     json.dumps(sorted(set(sensitive))), shot_path, when),
+                     json.dumps(sorted(set(sensitive))), when),
                 )
                 cap_id = cur.lastrowid
                 ids: dict[str, int] = {}
@@ -137,11 +179,29 @@ class Store:
                         "INSERT INTO relations (src, dst, type, capture_id, created_at) VALUES (?,?,?,?,?)",
                         (src, dst, rtype, cap_id, when),
                     )
+                image_ids = []
+                for im in images:
+                    target = None
+                    if im.get("entity"):
+                        target = local.get(normalize(im["entity"]))
+                        if target is None:
+                            raise ValueError(f"photo subject {im['entity']!r} is not an entity in this capture")
+                    existed = self._media_path(hashlib.sha256(im["data"]).hexdigest()[:32], im["mime"]).exists()
+                    sha = self._write_media(im["data"], im["mime"])
+                    if not existed:
+                        written.append(self._media_path(sha, im["mime"]))
+                    iid = self.db.execute(
+                        "INSERT INTO images (capture_id, sha, mime, role, source_url, created_at) VALUES (?,?,?,?,?,?)",
+                        (cap_id, sha, im["mime"], im.get("role", "photo"), im.get("source_url"), when),
+                    ).lastrowid
+                    image_ids.append(iid)
+                    if target is not None:
+                        self.db.execute("UPDATE entities SET photo_image_id=? WHERE id=?", (iid, target))
         except Exception:
-            if shot_path:
-                Path(shot_path).unlink(missing_ok=True)
+            for path in written:
+                path.unlink(missing_ok=True)
             raise
-        return {"id": cap_id, "entity_ids": ids}
+        return {"id": cap_id, "entity_ids": ids, "image_ids": image_ids}
 
     def _resolve(self, name: str, local: dict[str, int]) -> int:
         key = normalize(name)
@@ -166,12 +226,26 @@ class Store:
             "INSERT INTO entities (kind, name, key, created_at) VALUES (?,?,?,?)", (kind, name, key, when)
         ).lastrowid
 
-    def _save_screenshot(self, data: bytes) -> str:
-        self.screenshot_dir.mkdir(parents=True, exist_ok=True)
-        path = self.screenshot_dir / (hashlib.sha256(data).hexdigest()[:32] + ".png")
+    def _media_path(self, sha: str, mime: str) -> Path:
+        return self.media_dir / f"{sha}.{IMAGE_EXT[mime]}"
+
+    def _write_media(self, data: bytes, mime: str) -> str:
+        sha = hashlib.sha256(data).hexdigest()[:32]
+        path = self._media_path(sha, mime)
         if not path.exists():
-            path.write_bytes(data)
-        return str(path)
+            self.media_dir.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".part")
+            tmp.write_bytes(data)
+            tmp.replace(path)
+        return sha
+
+    def image_file(self, image_id: int) -> tuple[Path, str] | None:
+        row = self.db.execute("SELECT sha, mime FROM images WHERE id=?", (image_id,)).fetchone()
+        return (self._media_path(row["sha"], row["mime"]), row["mime"]) if row else None
+
+    def set_entity_photo(self, entity_id: int, image_id: int | None) -> None:
+        with self.db:
+            self.db.execute("UPDATE entities SET photo_image_id=? WHERE id=?", (image_id, entity_id))
 
     def forget_entity(self, entity_id: int) -> dict[str, int]:
         """Remove an entity, its links, and any capture left about nobody."""
@@ -191,6 +265,9 @@ class Store:
             drop = self.db.execute("SELECT name, key FROM entities WHERE id=?", (drop_id,)).fetchone()
             if drop is None or not self.db.execute("SELECT 1 FROM entities WHERE id=?", (keep_id,)).fetchone():
                 raise ValueError("both entities must exist")
+            self.db.execute(
+                "UPDATE entities SET photo_image_id = COALESCE(photo_image_id,"
+                " (SELECT photo_image_id FROM entities WHERE id=?)) WHERE id=?", (drop_id, keep_id))
             self.db.execute("UPDATE OR IGNORE mentions SET entity_id=? WHERE entity_id=?", (keep_id, drop_id))
             self.db.execute("UPDATE relations SET src=? WHERE src=?", (keep_id, drop_id))
             self.db.execute("UPDATE relations SET dst=? WHERE dst=?", (keep_id, drop_id))
@@ -199,6 +276,23 @@ class Store:
             self.db.execute("DELETE FROM relations WHERE src=dst")
             self.db.execute("DELETE FROM entities WHERE id=?", (drop_id,))
 
+    def capture_ids_with_tag(self, tag: str) -> list[int]:
+        return [r["id"] for r in self.db.execute(
+            "SELECT c.id FROM captures c, json_each(c.tags) t WHERE t.value = ?", (tag,))]
+
+    def delete_captures(self, ids: list[int]) -> int:
+        """Delete captures (and their images), then any entity left with no evidence."""
+        with self.db:
+            removed = self._delete_captures(ids)
+            self._delete_orphan_entities()
+        return removed
+
+    def _delete_orphan_entities(self) -> None:
+        self.db.execute(
+            "DELETE FROM entities WHERE id NOT IN (SELECT entity_id FROM mentions)"
+            " AND id NOT IN (SELECT src FROM relations) AND id NOT IN (SELECT dst FROM relations)"
+        )
+
     def purge(self, older_than_days: int, now: datetime | None = None) -> int:
         """Retention: drop captures older than N days, then entities with no evidence left."""
         now = now or _now()
@@ -206,20 +300,18 @@ class Store:
         with self.db:
             ids = [r["id"] for r in self.db.execute("SELECT id FROM captures WHERE captured_at < ?", (cutoff,))]
             removed = self._delete_captures(ids)
-            self.db.execute(
-                "DELETE FROM entities WHERE id NOT IN (SELECT entity_id FROM mentions)"
-                " AND id NOT IN (SELECT src FROM relations) AND id NOT IN (SELECT dst FROM relations)"
-            )
+            self._delete_orphan_entities()
         return removed
 
     def _delete_captures(self, ids: list[int]) -> int:
+        files: set[tuple[str, str]] = set()
         for cid in ids:
-            row = self.db.execute("SELECT screenshot FROM captures WHERE id=?", (cid,)).fetchone()
+            files.update((r["sha"], r["mime"]) for r in self.db.execute(
+                "SELECT sha, mime FROM images WHERE capture_id=?", (cid,)))
             self.db.execute("DELETE FROM captures WHERE id=?", (cid,))
-            if row and row["screenshot"] and not self.db.execute(
-                "SELECT 1 FROM captures WHERE screenshot=?", (row["screenshot"],)
-            ).fetchone():
-                Path(row["screenshot"]).unlink(missing_ok=True)
+        for sha, mime in files:
+            if not self.db.execute("SELECT 1 FROM images WHERE sha=? AND mime=?", (sha, mime)).fetchone():
+                self._media_path(sha, mime).unlink(missing_ok=True)
         return len(ids)
 
     # ---- reads ------------------------------------------------------------
@@ -241,13 +333,16 @@ class Store:
 
     def list_entities(self) -> list[dict]:
         return [dict(r) for r in self.db.execute(
-            "SELECT e.id, e.kind, e.name, COUNT(m.capture_id) AS mentions FROM entities e"
+            "SELECT e.id, e.kind, e.name, e.photo_image_id, COUNT(m.capture_id) AS mentions FROM entities e"
             " LEFT JOIN mentions m ON m.entity_id=e.id GROUP BY e.id ORDER BY e.name")]
 
     def _capture_dict(self, row: sqlite3.Row) -> dict:
         d = dict(row)
+        d.pop("screenshot", None)
         for k in ("tags", "identifiers", "sensitive"):
             d[k] = json.loads(d[k])
+        d["images"] = [dict(r) for r in self.db.execute(
+            "SELECT id, mime, role, source_url, sha FROM images WHERE capture_id=? ORDER BY id", (d["id"],))]
         return d
 
     def get_capture(self, capture_id: int) -> dict | None:
@@ -264,7 +359,8 @@ class Store:
         return [self.get_capture(r["id"]) for r in self.db.execute("SELECT id FROM captures ORDER BY captured_at")]
 
     def get_entity(self, entity_id: int) -> dict | None:
-        row = self.db.execute("SELECT id, kind, name, created_at FROM entities WHERE id=?", (entity_id,)).fetchone()
+        row = self.db.execute(
+            "SELECT id, kind, name, created_at, photo_image_id FROM entities WHERE id=?", (entity_id,)).fetchone()
         if row is None:
             return None
         d = dict(row)
@@ -273,6 +369,7 @@ class Store:
         d["mentions"] = [self._capture_dict(r) for r in self.db.execute(
             "SELECT c.* FROM mentions m JOIN captures c ON c.id=m.capture_id WHERE m.entity_id=?"
             " ORDER BY c.captured_at DESC", (entity_id,))]
+        d["images"] = [img for m in d["mentions"] for img in m["images"]]
         d["relations"] = [dict(r) for r in self.db.execute(
             "SELECT r.type, r.capture_id, r.created_at, 'out' AS direction, e.id AS other_id, e.name AS other,"
             " e.kind AS other_kind FROM relations r JOIN entities e ON e.id=r.dst WHERE r.src=?"

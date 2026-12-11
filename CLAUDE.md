@@ -4,6 +4,8 @@ Tieline: personal relationship graph. Python stdlib server + MV3 browser extensi
 
 ## Layout
 - `src/tieline/config.py`   layered config (defaults < TOML < env < CLI), strict schema, token resolution
+- `src/tieline/imaging.py`  image sniffing (PNG/JPEG/WebP/GIF), data-URL decode, metadata stripping (pure)
+- `src/tieline/sample.py`   fictional sample network (tag `sample`), identicon avatars
 - `src/tieline/extract.py`  heuristic entity suggestions, identifier extraction, redaction, sensitive flags (pure)
 - `src/tieline/scoring.py`  tie strength with decay, strongest-path (pure)
 - `src/tieline/store.py`    SQLite: captures, entities, aliases, mentions, relations
@@ -11,6 +13,8 @@ Tieline: personal relationship graph. Python stdlib server + MV3 browser extensi
 - `src/tieline/server.py`   http.server API + serves `web/index.html` graph UI
 - `src/tieline/cli.py`      entry point
 - `extension/`              MV3 (Chrome + Firefox 121+), no build step
+- `site/`                  static landing page with demo graph, no build step
+- `.github/workflows/ci.yml` pytest on Linux/macOS/Windows x py3.11-3.13 + nix flake check
 - `nix/module.nix`          `services.tieline`; `flake.nix` package, extension, devShell, checks
 
 ## Rules
@@ -21,3 +25,6 @@ Tieline: personal relationship graph. Python stdlib server + MV3 browser extensi
   redaction, sensitive-category flag/block, loopback + token by default. Do not add crawling or
   automated third-party enrichment without an explicit design discussion.
 - Logs must not contain entity names, IDs or query strings.
+- Images: type comes from the bytes, never the declared MIME. Strip metadata server-side even though
+  clients also re-encode. Image IDs must never be reused (AUTOINCREMENT): URLs are browser-cached.
+- Platform paths go through `config._platform_dir`; read and write text as utf-8 explicitly.

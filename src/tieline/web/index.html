@@ -10,6 +10,7 @@
     --person: #6ea8fe; --org: #f2b84b; --place: #63c58a; --topic: #c38bf2; --hl: #ff6b6b;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
     font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
   #app { display: grid; grid-template-columns: 1fr 380px; height: 100%; }
@@ -43,6 +44,28 @@
   .row input { flex: 1; min-width: 0; }
   img.shot { max-width: 100%; border: 1px solid var(--line); border-radius: 4px; margin-top: 6px; }
   #status { position: absolute; bottom: 10px; left: 12px; color: var(--muted); font-size: 12px; }
+  .beta { font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #0f1115;
+    background: linear-gradient(90deg, #6ea8fe, #c38bf2); border-radius: 999px; padding: 2px 8px; vertical-align: middle; }
+  .chip { background: var(--panel); border: 1px dashed var(--line); border-radius: 999px; padding: 5px 12px; color: var(--muted); }
+  .photo-lg { width: 112px; height: 112px; border-radius: 50%; object-fit: cover; border: 2px solid var(--line); display: block; margin-bottom: 10px; }
+  .gallery { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .gallery figure { margin: 0; position: relative; }
+  .gallery img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); cursor: zoom-in; }
+  .gallery button { position: absolute; left: 4px; bottom: 4px; font-size: 11px; padding: 2px 6px; background: #000b; }
+  aside.dropping { outline: 2px dashed var(--person); outline-offset: -8px; }
+  #onboard { position: absolute; inset: 0; display: grid; place-items: center; background: radial-gradient(60% 60% at 50% 40%, #1a2030 0%, var(--bg) 70%); }
+  #onboard[hidden] { display: none; }
+  .card { width: min(560px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 28px; box-shadow: 0 20px 60px #0008; }
+  .card h1 { margin: 0 0 6px; font-size: 24px; letter-spacing: -.01em; }
+  .card p { color: var(--muted); margin: 0 0 16px; }
+  .steps { counter-reset: s; list-style: none; padding: 0; margin: 0 0 18px; display: grid; gap: 10px; }
+  .steps li { counter-increment: s; display: grid; grid-template-columns: 28px 1fr; gap: 10px; align-items: start; }
+  .steps li::before { content: counter(s); width: 24px; height: 24px; border-radius: 50%; background: #232838; color: var(--text);
+    display: grid; place-items: center; font-size: 12px; font-weight: 600; }
+  code.cmd { background: #0b0d11; border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; font-size: 13px; }
+  .cta { display: flex; gap: 8px; flex-wrap: wrap; }
+  button.primary { background: linear-gradient(180deg, #7bb2ff, #4f8ff7); color: #071021; border: 0; font-weight: 600; }
+  .error { color: #ff9b9b; }
   @media (max-width: 800px) { #app { grid-template-columns: 1fr; grid-template-rows: 60% 40%; } }
 </style>
 </head>
@@ -55,11 +78,42 @@
       <div class="legend" id="legend"></div>
       <button id="refresh" title="Reload graph">Refresh</button>
       <button id="export" title="Write Obsidian vault">Export vault</button>
+      <button id="clearsample" class="chip" hidden title="Remove the fictional sample network">Clear sample data ×</button>
+    </div>
+    <div id="onboard" hidden>
+      <div class="card">
+        <div id="ob-token">
+          <h1>Welcome to Tieline <span class="beta">Beta</span></h1>
+          <p>Your private map of who you know, built from what you clip. Everything stays on this machine.</p>
+          <ol class="steps">
+            <li><div>In a terminal, run <code class="cmd">tieline token</code> and paste the result here.
+              <div class="row"><input id="tokeninput" type="password" placeholder="API token" autocomplete="off">
+              <button id="tokensave" class="primary">Connect</button></div>
+              <div id="tokenmsg" class="error"></div></div></li>
+          </ol>
+        </div>
+        <div id="ob-empty" hidden>
+          <h1>Your graph is empty <span class="beta">Beta</span></h1>
+          <p>Two minutes to your first connection:</p>
+          <ol class="steps">
+            <li><div>Load the browser extension: <code class="cmd">chrome://extensions</code> → Developer mode →
+              Load unpacked → the <code class="cmd">extension/</code> folder (Firefox: <code class="cmd">about:debugging</code>).</div></li>
+            <li><div>Open its options and paste your token (the same one you used here).</div></li>
+            <li><div>On any page, select a name and right-click <b>Capture selection to Tieline</b>.
+              Right-click a photo for <b>Capture image</b>.</div></li>
+          </ol>
+          <div class="cta">
+            <button id="trysample" class="primary">Try it with sample data</button>
+            <button id="dismiss">I'll capture my own</button>
+          </div>
+          <p style="margin:14px 0 0;font-size:12px">Sample data is fictional and removable in one click.</p>
+        </div>
+      </div>
     </div>
     <div id="status"></div>
   </div>
   <aside id="panel">
-    <h2>Tieline</h2>
+    <h2>Tieline <span class="beta">Beta</span></h2>
     <p class="muted">Click a node to see who it is, how you're connected, and where every fact came from.</p>
     <h3>Warm-intro path</h3>
     <div class="row"><input id="from" placeholder="From" list="names"><input id="to" placeholder="To" list="names"></div>
@@ -89,21 +143,97 @@ const safeHref = (u) => /^https?:\/\//i.test(u) ? u : null;
 
 // ---- API ------------------------------------------------------------------
 let token = localStorage.getItem("tieline-token") || "";
+class Unauthorized extends Error {}
 async function api(path, opts = {}) {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (!token) {
-      token = (prompt("Tieline API token (run `tieline token`):") || "").trim();
-      localStorage.setItem("tieline-token", token);
-    }
-    const r = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + token,
-      "Content-Type": "application/json" } });
-    if (r.status === 401) { token = ""; localStorage.removeItem("tieline-token"); continue; }
-    if (opts.raw) return r;
-    const body = await r.json();
-    if (!r.ok) throw new Error(body.error || r.statusText);
-    return body;
+  if (!token) throw new Unauthorized("no token");
+  const r = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + token,
+    "Content-Type": "application/json" } });
+  if (r.status === 401) { token = ""; localStorage.removeItem("tieline-token"); showOnboard("token"); throw new Unauthorized("bad token"); }
+  if (opts.raw) return r;
+  const body = await r.json();
+  if (!r.ok) throw new Error(body.error || r.statusText);
+  return body;
+}
+
+function showOnboard(which) {
+  $("onboard").hidden = !which;
+  $("ob-token").hidden = which !== "token";
+  $("ob-empty").hidden = which !== "empty";
+  if (which === "token") setTimeout(() => $("tokeninput").focus(), 0);
+}
+$("tokensave").addEventListener("click", async () => {
+  token = $("tokeninput").value.trim();
+  try {
+    await api("/api/health");
+    localStorage.setItem("tieline-token", token);
+    $("tokenmsg").textContent = "";
+    await load();
+  } catch (e) {
+    $("tokenmsg").textContent = e instanceof Unauthorized ? "That token was rejected. Run `tieline token` again." : e.message;
   }
-  throw new Error("unauthorized");
+});
+$("tokeninput").addEventListener("keydown", (ev) => { if (ev.key === "Enter") $("tokensave").click(); });
+$("trysample").addEventListener("click", async () => {
+  $("trysample").disabled = true;
+  try { await api("/api/sample", { method: "POST", body: "{}" }); await load(); }
+  catch (e) { status(e.message); }
+  finally { $("trysample").disabled = false; }
+});
+$("dismiss").addEventListener("click", () => { onboardDismissed = true; showOnboard(null); });
+$("clearsample").addEventListener("click", async () => {
+  if (!confirm("Remove the fictional sample network? Your own captures stay.")) return;
+  await api("/api/sample", { method: "DELETE" });
+  selected = null; $("detail").replaceChildren(); await load();
+});
+let onboardDismissed = false;
+
+// ---- images -------------------------------------------------------------
+const photoCache = new Map(); // image id -> HTMLImageElement (or "loading")
+async function imageUrl(id) {
+  const r = await api(`/api/images/${id}`, { raw: true });
+  if (!r.ok) throw new Error("image unavailable");
+  return URL.createObjectURL(await r.blob());
+}
+function avatar(id) {
+  const hit = photoCache.get(id);
+  if (hit && hit !== "loading") return hit;
+  if (!hit) {
+    photoCache.set(id, "loading");
+    imageUrl(id).then((u) => { const im = new Image(); im.onload = () => photoCache.set(id, im); im.src = u; })
+      .catch(() => photoCache.delete(id));
+  }
+  return null;
+}
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("This browser can't read that image format. Save it as JPEG or PNG and try again."));
+    img.src = src;
+  });
+}
+// Re-encode through a canvas: applies EXIF rotation, drops metadata, caps size, converts exotic formats.
+async function normalizeImage(file, maxDim = 2048) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await loadImage(url);
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * scale)), h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const g = c.getContext("2d");
+    const lossless = /png|gif|svg/.test(file.type) && w * h <= 1_500_000;
+    if (!lossless) { g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); }
+    g.drawImage(img, 0, 0, w, h);
+    return c.toDataURL(lossless ? "image/png" : "image/jpeg", 0.88);
+  } finally { URL.revokeObjectURL(url); }
+}
+async function uploadPhoto(entityId, file) {
+  status("uploading photo…");
+  try {
+    const data = await normalizeImage(file);
+    await api(`/api/entities/${entityId}/photo`, { method: "POST", body: JSON.stringify({ data, filename: file.name || "photo" }) });
+    await load(); await select(entityId); status("photo updated");
+  } catch (e) { status("photo failed: " + e.message); }
 }
 
 // ---- graph state ----------------------------------------------------------
@@ -111,7 +241,21 @@ const canvas = $("c"), ctx = canvas.getContext("2d");
 let nodes = [], edges = [], byId = new Map(), adj = new Map();
 let view = { x: 0, y: 0, k: 1 }, selected = null, pathSet = new Set(), pathEdges = new Set();
 const hidden = new Set();
-let alpha = 1;
+let alpha = 1, autoFit = false; // keep everything in view while the layout moves, until the user pans/zooms
+
+// Zoom and centre so every visible node fits, once the layout has mostly settled.
+function fit() {
+  const vis = nodes.filter(visible);
+  if (!vis.length) return;
+  const pad = 60, w = canvas.clientWidth, h = canvas.clientHeight;
+  const xs = vis.map((n) => n.x), ys = vis.map((n) => n.y);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const k = Math.min(1.6, Math.max(0.15, Math.min((w - pad * 2) / (x1 - x0 || 1), (h - pad * 2 - 50) / (y1 - y0 || 1))));
+  const ease = 0.15;
+  view.k += (k - view.k) * ease;
+  view.x += (-((x0 + x1) / 2) * view.k - view.x) * ease;
+  view.y += (-((y0 + y1) / 2) * view.k + 25 - view.y) * ease;
+}
 
 function status(msg) { $("status").textContent = msg; }
 
@@ -119,6 +263,7 @@ async function load() {
   status("loading…");
   const g = await api("/api/graph");
   const old = new Map(nodes.map((n) => [n.id, n]));
+  if (g.nodes.some((n) => !old.has(n.id))) autoFit = true;
   nodes = g.nodes.map((n) => {
     const o = old.get(n.id);
     return { ...n, x: o ? o.x : (Math.random() - .5) * 400, y: o ? o.y : (Math.random() - .5) * 400, vx: 0, vy: 0 };
@@ -131,15 +276,18 @@ async function load() {
   const dl = $("names"); dl.replaceChildren(...nodes.map((n) => el("option", { value: n.name })));
   alpha = 1;
   status(`${nodes.length} entities · ${edges.length} connections`);
+  showOnboard(nodes.length || onboardDismissed ? null : "empty");
+  api("/api/sample").then((r) => { $("clearsample").hidden = !r.loaded; }).catch(() => {});
   if (selected && !byId.has(selected)) { selected = null; $("detail").replaceChildren(); }
 }
 
-function radius(n) { return 5 + Math.sqrt(n.mentions + n.degree) * 3; }
+function radius(n) { return (n.photo_image_id ? 9 : 5) + Math.sqrt(n.mentions + n.degree) * 3; }
 function visible(n) { return !hidden.has(n.kind); }
 
 // ---- force layout ---------------------------------------------------------
 function tick() {
-  if (alpha < 0.005) return;
+  if (autoFit) fit();
+  if (alpha < 0.005) { if (autoFit && alpha < 0.002) autoFit = false; return; }
   const vis = nodes.filter(visible);
   for (let i = 0; i < vis.length; i++) {
     const a = vis[i];
@@ -193,6 +341,15 @@ function draw() {
     ctx.globalAlpha = dim ? 0.25 : 1;
     ctx.fillStyle = css(KINDS[n.kind] || "--muted");
     ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.fill();
+    const pic = n.photo_image_id ? avatar(n.photo_image_id) : null;
+    if (pic) {
+      ctx.save(); ctx.beginPath(); ctx.arc(n.x, n.y, r - 1.5, 0, Math.PI * 2); ctx.clip();
+      const s = Math.min(pic.naturalWidth, pic.naturalHeight);
+      ctx.drawImage(pic, (pic.naturalWidth - s) / 2, (pic.naturalHeight - s) / 2, s, s, n.x - r, n.y - r, r * 2, r * 2);
+      ctx.restore();
+      ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+      ctx.strokeStyle = css(KINDS[n.kind] || "--muted"); ctx.lineWidth = 2 / view.k; ctx.stroke();
+    }
     if (n.id === selected || pathSet.has(n.id)) {
       ctx.strokeStyle = n.id === selected ? "#fff" : css("--hl"); ctx.lineWidth = 2.5 / view.k; ctx.stroke();
     }
@@ -225,7 +382,7 @@ function hit(p) {
 }
 let dragNode = null, panStart = null, moved = false;
 canvas.addEventListener("pointerdown", (ev) => {
-  canvas.setPointerCapture(ev.pointerId); moved = false;
+  canvas.setPointerCapture(ev.pointerId); moved = false; autoFit = false;
   const n = hit(toWorld(ev));
   if (n) dragNode = n; else panStart = { x: ev.clientX - view.x, y: ev.clientY - view.y };
   canvas.classList.add("dragging");
@@ -241,13 +398,14 @@ canvas.addEventListener("pointerup", (ev) => {
 });
 canvas.addEventListener("wheel", (ev) => {
   ev.preventDefault();
+  autoFit = false;
   const k = Math.min(4, Math.max(0.15, view.k * Math.exp(-ev.deltaY * 0.0015)));
   const rect = canvas.getBoundingClientRect();
   const cx = ev.clientX - rect.left - rect.width / 2, cy = ev.clientY - rect.top - rect.height / 2;
   view.x = cx - (cx - view.x) * (k / view.k); view.y = cy - (cy - view.y) * (k / view.k); view.k = k;
 }, { passive: false });
 
-function centerOn(n) { view.x = -n.x * view.k; view.y = -n.y * view.k; }
+function centerOn(n) { autoFit = false; view.x = -n.x * view.k; view.y = -n.y * view.k; }
 function byName(name) {
   const q = name.trim().toLowerCase();
   return nodes.find((n) => n.name.toLowerCase() === q) || nodes.find((n) => n.name.toLowerCase().includes(q));
@@ -284,8 +442,38 @@ async function select(id) {
   selected = id;
   const d = await api("/api/entities/" + id);
   const box = $("detail");
-  const kids = [el("h3", {}, d.kind), el("h2", {}, d.name)];
+  const kids = [];
+  if (d.photo_image_id) {
+    const im = el("img", { class: "photo-lg", alt: "" });
+    imageUrl(d.photo_image_id).then((u) => { im.src = u; }).catch(() => im.remove());
+    kids.push(im);
+  }
+  kids.push(el("h3", {}, d.kind), el("h2", {}, d.name));
   if (d.aliases.length) kids.push(el("div", { class: "muted" }, "aka " + d.aliases.join(", ")));
+  const picker = el("input", { type: "file", accept: "image/*,.heic,.heif,.avif", hidden: "" });
+  picker.addEventListener("change", () => { if (picker.files[0]) uploadPhoto(id, picker.files[0]); });
+  kids.push(el("div", { class: "row" }, picker,
+    el("button", { onclick: () => picker.click() }, d.photo_image_id ? "Change photo" : "Add photo"),
+    el("span", { class: "muted", style: "font-size:12px;align-self:center" }, "or drop / paste an image here")));
+
+  if (d.images.length) {
+    kids.push(el("h3", {}, `Images (${d.images.length})`));
+    const gal = el("div", { class: "gallery" });
+    for (const im of d.images) {
+      const fig = el("figure", {});
+      const tag = el("img", { alt: im.role, title: im.source_url || im.role });
+      imageUrl(im.id).then((u) => { tag.src = u; tag.onclick = () => window.open(u, "_blank", "noopener"); }).catch(() => fig.remove());
+      fig.append(tag);
+      if (im.id !== d.photo_image_id && im.role === "photo") {
+        fig.append(el("button", { onclick: async () => {
+          await api(`/api/entities/${id}/photo`, { method: "POST", body: JSON.stringify({ image_id: im.id }) });
+          await load(); await select(id);
+        } }, "Use as photo"));
+      }
+      gal.append(fig);
+    }
+    kids.push(gal);
+  }
 
   kids.push(el("h3", {}, `Connections (${d.relations.length} explicit, ${adj.get(id)?.length || 0} total)`));
   for (const e of (adj.get(id) || []).slice().sort((a, b) => b.strength - a.strength)) {
@@ -304,12 +492,7 @@ async function select(id) {
       el("div", { class: "muted" }, m.captured_at.slice(0, 10) + (m.tags.length ? " · " + m.tags.join(", ") : "")));
     if (m.note) item.append(el("div", {}, m.note));
     if (m.text) item.append(el("div", { class: "excerpt" }, m.text));
-    if (m.screenshot) {
-      item.append(el("button", { onclick: async (ev) => {
-        const r = await api(`/api/captures/${m.id}/screenshot`, { raw: true });
-        ev.target.replaceWith(el("img", { class: "shot", src: URL.createObjectURL(await r.blob()), alt: "screenshot" }));
-      } }, "Show screenshot"));
-    }
+    if (m.images.length) item.append(el("div", { class: "muted" }, `${m.images.length} image${m.images.length > 1 ? "s" : ""}`));
     kids.push(item);
   }
 
@@ -322,7 +505,22 @@ async function select(id) {
   box.replaceChildren(...kids);
 }
 
-load().catch((e) => status(e.message)).finally(() => requestAnimationFrame(frame));
+const panel = $("panel");
+panel.addEventListener("dragover", (ev) => { if (selected) { ev.preventDefault(); panel.classList.add("dropping"); } });
+panel.addEventListener("dragleave", () => panel.classList.remove("dropping"));
+panel.addEventListener("drop", (ev) => {
+  panel.classList.remove("dropping");
+  const f = [...(ev.dataTransfer?.files || [])].find((x) => x.type.startsWith("image/") || /\.(heic|heif|avif)$/i.test(x.name));
+  if (selected && f) { ev.preventDefault(); uploadPhoto(selected, f); }
+});
+document.addEventListener("paste", (ev) => {
+  const f = [...(ev.clipboardData?.files || [])].find((x) => x.type.startsWith("image/"));
+  if (selected && f && document.activeElement?.tagName !== "INPUT") { ev.preventDefault(); uploadPhoto(selected, f); }
+});
+
+(token ? load() : Promise.reject(new Unauthorized()))
+  .catch((e) => { if (e instanceof Unauthorized) showOnboard("token"); else status(e.message); })
+  .finally(() => requestAnimationFrame(frame));
 </script>
 </body>
 </html>

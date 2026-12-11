@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 
 from tieline.config import ConfigError, load_config, resolve_token
@@ -92,6 +94,7 @@ def test_missing_token_file_is_an_error(tmp_path):
         resolve_token(cfg, env={})
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
 def test_token_generated_in_data_dir_when_unset(tmp_path):
     cfg = load_config(path=tmp_path / "missing.toml", env={}, cli={"data_dir": str(tmp_path / "d")})
     first = resolve_token(cfg, env={})
@@ -114,3 +117,31 @@ def test_non_loopback_bind_allowed_when_opted_in(tmp_path):
 def test_unreadable_config_path_is_a_clean_error(tmp_path):
     with pytest.raises(ConfigError, match="cannot read"):
         load_config(path=tmp_path, env={}, cli={})
+
+
+def test_windows_defaults(tmp_path):
+    env = {"APPDATA": str(tmp_path / "Roaming"), "LOCALAPPDATA": str(tmp_path / "Local")}
+    cfg = load_config(env=env, cli={}, platform="win32")
+    assert cfg.paths.data_dir == tmp_path / "Local" / "tieline"
+    assert cfg.paths.cache_dir == tmp_path / "Local" / "tieline" / "cache"
+    from tieline.config import default_config_path
+    assert default_config_path(env, platform="win32") == tmp_path / "Roaming" / "tieline" / "config.toml"
+
+
+def test_macos_defaults(tmp_path):
+    env = {"HOME": str(tmp_path)}
+    cfg = load_config(env=env, cli={}, platform="darwin")
+    assert cfg.paths.data_dir == tmp_path / "Library" / "Application Support" / "tieline"
+    assert cfg.paths.cache_dir == tmp_path / "Library" / "Caches" / "tieline"
+
+
+def test_macos_respects_explicit_xdg(tmp_path):
+    env = {"HOME": str(tmp_path), "XDG_DATA_HOME": str(tmp_path / "xdg")}
+    cfg = load_config(env=env, cli={}, platform="darwin")
+    assert cfg.paths.data_dir == tmp_path / "xdg" / "tieline"
+
+
+def test_config_file_read_as_utf8(tmp_path):
+    p = tmp_path / "c.toml"
+    p.write_bytes('[paths]\nvault_dir = "/home/zoë/Vault"\n'.encode("utf-8"))
+    assert str(load_config(path=p, env={}, cli={}).paths.vault_dir) == "/home/zoë/Vault"

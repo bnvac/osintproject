@@ -11,10 +11,10 @@ port = 8765
 # or set TIELINE_TOKEN. If neither is set, one is generated at <data_dir>/token.
 # token_file = "/run/secrets/tieline-token"
 allowed_origin_schemes = ["chrome-extension", "moz-extension"]   # CORS allowlist
-max_body_bytes = 15000000   # caps capture size (screenshots are base64 PNG)
+max_body_bytes = 15000000   # caps capture size (images arrive as base64)
 
 [paths]
-# data_dir  = "~/.local/share/tieline"   # default: $XDG_DATA_HOME/tieline (db, screenshots, token)
+# data_dir  = "~/.local/share/tieline"   # default: $XDG_DATA_HOME/tieline (db, media, token; per-OS default)
 # cache_dir = "~/.cache/tieline"         # default: $XDG_CACHE_HOME/tieline
 # vault_dir = "/home/you/Obsidian/Main"  # Obsidian vault; notes go in <vault>/Tieline/
 

@@ -40,7 +40,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _store(cfg) -> Store:
-    return Store(cfg.paths.data_dir / "tieline.sqlite3", cfg.paths.data_dir / "screenshots")
+    return Store(cfg.paths.data_dir / "tieline.sqlite3", cfg.paths.data_dir / "media")
 
 
 def _serve(cfg) -> int:

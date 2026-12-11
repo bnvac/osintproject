@@ -1,7 +1,7 @@
 # Tieline
 
-A personal relationship-intelligence graph. Clip snippets, whole pages, links and
-screenshots from any site with a browser extension, tag who and what they are about,
+A personal relationship-intelligence graph. Clip snippets, whole pages, links,
+photos and screenshots from any site with a browser extension, tag who and what they are about,
 and Tieline builds a scored map of your professional network: who knows whom, who works
 where, how strong each tie is, and the warmest introduction path between any two people.
 Every fact links back to the page it came from. The graph exports to an Obsidian vault,
@@ -10,19 +10,28 @@ so Obsidian's graph view becomes your map.
 Everything runs locally. No crawling, no third-party enrichment APIs, no cloud.
 
 ```
- browser extension ──(you click)──▶ tieline serve (127.0.0.1) ──▶ SQLite + screenshots
+ browser extension ──(you click)──▶ tieline serve (127.0.0.1) ──▶ SQLite + photos   
    context menu / popup              /api: captures, extract,        │
    suggests names, you confirm        graph, path, forget, export    ├─▶ built-in graph UI  (http://127.0.0.1:8765)
                                                                      └─▶ Obsidian vault     (<vault>/Tieline/…)
 ```
 
+**Beta.** The data format may still change; upgrades migrate the database automatically.
+
 ## Quick start
 
+Needs Python 3.11+ and Chrome, Edge, Brave or Firefox 121+. Runs on macOS, Windows and Linux.
+
 ```bash
-nix run github:bnvac/osintproject -- serve
+pipx install git+https://github.com/bnvac/osintproject   # macOS, Windows, Linux
+tieline serve
 ```
 
-Or from a checkout without Nix: `PYTHONPATH=src python3 -m tieline.cli serve` (Python 3.11+, no dependencies).
+On Nix: `nix run github:bnvac/osintproject -- serve`. From a checkout with no install:
+`PYTHONPATH=src python3 -m tieline.cli serve` (on Windows, `set PYTHONPATH=src` first).
+
+To look around before capturing anything, open the map and click **Try it with sample data**.
+It loads a small fictional network tagged `sample`; **Clear sample data** removes it again.
 
 1. Start the server: `tieline serve`. It generates an API token on first run.
 2. Print the token: `tieline token`.
@@ -43,8 +52,24 @@ Or from a checkout without Nix: `PYTHONPATH=src python3 -m tieline.cli serve` (P
 | Capture selection | highlighted text, page URL and title |
 | Capture page | page text (first 20,000 chars) and meta description |
 | Capture link | link text and target URL |
+| Capture image | the image (downloaded, or cropped from the tab if the site blocks it), its alt text and caption |
 | Capture page + screenshot | page or selection text plus a PNG of the visible tab |
 | Toolbar popup | current selection, with optional full-page text and screenshot |
+
+## Photos
+
+- Add photos in the capture window with **Add photos**, paste or drag and drop, or right-click
+  any image and choose **Capture image to Tieline**. Mark a photo as a person's **profile** photo
+  and it becomes their avatar on the map and in Obsidian.
+- In the map's detail panel you can upload or drop a photo onto a person, or promote any
+  captured image with **Use as photo**.
+- Accepted: PNG, JPEG, WebP, GIF (SVG is refused). The browser bakes in rotation and downsizes
+  to 2048 px, and the server strips EXIF, GPS, XMP, IPTC and comments before storing. Files are
+  content-addressed under `<data_dir>/media/`.
+- iPhone HEIC works only where the browser can decode it (Safari can, Chrome and Firefox
+  mostly cannot); otherwise export as JPEG. Animated GIFs are stored as one still frame.
+- Vault export copies images to `Tieline/Attachments/` and embeds them in notes. Images on
+  sensitive captures stay out of the vault unless you pass `--include-sensitive`.
 
 ## How the graph is scored
 
@@ -67,7 +92,15 @@ Or from a checkout without Nix: `PYTHONPATH=src python3 -m tieline.cli serve` (P
 
 ## Configuration
 
-See [`config.example.toml`](config.example.toml). Precedence: defaults < config file <
+Default locations:
+
+| | Config | Data |
+|---|---|---|
+| Linux | `$XDG_CONFIG_HOME/tieline/config.toml` | `$XDG_DATA_HOME/tieline` |
+| macOS | `~/Library/Application Support/tieline/config.toml` | `~/Library/Application Support/tieline` |
+| Windows | `%APPDATA%\tieline\config.toml` | `%LOCALAPPDATA%\tieline` |
+
+Explicit `XDG_*` variables win on every OS. See [`config.example.toml`](config.example.toml). Precedence: defaults < config file <
 `TIELINE_*` env vars < CLI flags. Unknown keys fail at startup. The token is never read
 from the config file: use `server.token_file` (sops-nix/agenix), `TIELINE_TOKEN`, or the
 generated `<data_dir>/token`.
@@ -120,3 +153,16 @@ pytest                              # unit + HTTP tests
 nix flake check                     # builds the package and runs the tests in the sandbox
 TIELINE_TOKEN=$(tieline token) node scripts/e2e-extension.js   # browser E2E (needs Playwright + running server)
 ```
+
+CI (`.github/workflows/ci.yml`) runs the tests on Linux, macOS and Windows with Python
+3.11 to 3.13, plus `nix flake check`.
+
+## Landing page
+
+`site/index.html` is a single static page (no build, no external requests) with a live demo
+graph. Host it anywhere, for example GitHub Pages pointed at `site/`.
+
+## Not supported yet
+
+Safari (it needs an Xcode-wrapped extension), Chrome Web Store / AMO listings (load unpacked
+for now), and mobile browsers.

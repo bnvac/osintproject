@@ -11,7 +11,7 @@ def run(capsys, tmp_path, *args):
 
 def seed(tmp_path):
     from tieline.store import Store
-    s = Store(tmp_path / "d" / "tieline.sqlite3", tmp_path / "d" / "screenshots")
+    s = Store(tmp_path / "d" / "tieline.sqlite3", tmp_path / "d" / "media")
     s.add_capture(url="https://x", title="x", entities=[{"name": "Jane Doe", "kind": "person"}])
     s.close()
 

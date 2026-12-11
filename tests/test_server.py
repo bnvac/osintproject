@@ -5,6 +5,7 @@ import urllib.error
 import urllib.request
 
 import pytest
+from test_imaging import jpeg_seg, make_jpeg, make_png
 
 from tieline.config import load_config
 from tieline.server import make_server
@@ -112,11 +113,11 @@ def test_flag_policy_stores_flag(server):
 
 def test_screenshot_data_url_saved(server):
     base = server()
-    png = base64.b64encode(b"\x89PNG\r\n\x1a\nfake").decode()
+    png = base64.b64encode(make_png()).decode()
     payload = dict(CAPTURE, screenshot=f"data:image/png;base64,{png}")
     _, body, _ = call(base, "POST", "/api/captures", payload)
     _, cap, _ = call(base, "GET", f"/api/captures/{body['id']}")
-    assert cap["screenshot"].endswith(".png")
+    assert [(i["role"], i["mime"]) for i in cap["images"]] == [("screenshot", "image/png")]
 
 
 def test_body_too_large(server):
@@ -175,3 +176,114 @@ def test_ui_served_without_token(server):
     status, body, h = call(base, "GET", "/", token=None)
     assert status == 200
     assert b"<html" in body.lower()
+
+
+def data_url(data: bytes, mime="image/jpeg") -> str:
+    return f"data:{mime};base64," + base64.b64encode(data).decode()
+
+
+EXIF_JPEG = make_jpeg([jpeg_seg(0xE1, b"Exif\x00\x00MM\x00*GPSLatitude 42.13")])
+
+
+def get_raw(base, path, token=TOKEN):
+    req = urllib.request.Request(base + path)
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, r.read(), r.headers
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(), e.headers
+
+
+def test_photo_upload_is_stripped_and_served_with_real_type(server):
+    base = server()
+    payload = dict(CAPTURE, images=[{"data": data_url(EXIF_JPEG), "entity": "Jane Doe",
+                                     "source_url": "https://acme.io/jane.jpg"}])
+    status, body, _ = call(base, "POST", "/api/captures", payload)
+    assert status == 201
+    image_id = body["image_ids"][0]
+    status, raw, h = get_raw(base, f"/api/images/{image_id}")
+    assert status == 200
+    assert h["Content-Type"] == "image/jpeg"
+    assert b"GPSLatitude" not in raw
+    assert raw == make_jpeg()
+    assert h["Content-Security-Policy"] == "default-src 'none'"
+    _, graph, _ = call(base, "GET", "/api/graph")
+    jane = next(n for n in graph["nodes"] if n["name"] == "Jane Doe")
+    assert jane["photo_image_id"] == image_id
+
+
+def test_image_bytes_need_token(server):
+    base = server()
+    _, body, _ = call(base, "POST", "/api/captures", dict(CAPTURE, images=[{"data": data_url(make_png(), "image/png")}]))
+    status, _, _ = get_raw(base, f"/api/images/{body['image_ids'][0]}", token=None)
+    assert status == 401
+
+
+def test_svg_is_refused(server):
+    base = server()
+    svg = data_url(b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>", "image/svg+xml")
+    status, body, _ = call(base, "POST", "/api/captures", dict(CAPTURE, images=[{"data": svg}]))
+    assert status == 400
+    assert "PNG, JPEG, WebP or GIF" in body["error"]
+
+
+def test_too_many_images_refused(server):
+    base = server()
+    imgs = [{"data": data_url(make_png(), "image/png")}] * 21
+    status, body, _ = call(base, "POST", "/api/captures", dict(CAPTURE, images=imgs))
+    assert status == 400
+    assert "20" in body["error"]
+
+
+def test_set_entity_photo_by_upload(server):
+    base = server()
+    call(base, "POST", "/api/captures", CAPTURE)
+    _, graph, _ = call(base, "GET", "/api/graph")
+    jane = next(n["id"] for n in graph["nodes"] if n["name"] == "Jane Doe")
+    status, body, _ = call(base, "POST", f"/api/entities/{jane}/photo",
+                           {"data": data_url(EXIF_JPEG), "filename": "jane headshot.jpg"})
+    assert status == 201
+    _, ent, _ = call(base, "GET", f"/api/entities/{jane}")
+    assert ent["photo_image_id"] == body["image_id"]
+    upload = next(m for m in ent["mentions"] if m["kind"] == "upload")
+    assert upload["url"] == "upload:jane headshot.jpg"
+
+
+def test_photo_for_unknown_entity_is_404(server):
+    base = server()
+    status, _, _ = call(base, "POST", "/api/entities/999/photo", {"data": data_url(make_jpeg())})
+    assert status == 404
+
+
+def test_promote_existing_image_to_photo(server):
+    base = server()
+    _, body, _ = call(base, "POST", "/api/captures", dict(CAPTURE, images=[{"data": data_url(make_png(), "image/png")}]))
+    image_id = body["image_ids"][0]
+    jane = body["entity_ids"]["Jane Doe"]
+    status, _, _ = call(base, "POST", f"/api/entities/{jane}/photo", {"image_id": image_id})
+    assert status == 200
+    _, ent, _ = call(base, "GET", f"/api/entities/{jane}")
+    assert ent["photo_image_id"] == image_id
+
+
+def test_promote_unknown_image_is_404(server):
+    base = server()
+    _, body, _ = call(base, "POST", "/api/captures", CAPTURE)
+    status, _, _ = call(base, "POST", f"/api/entities/{body['entity_ids']['Jane Doe']}/photo", {"image_id": 999})
+    assert status == 404
+
+
+def test_sample_data_round_trip(server):
+    base = server()
+    assert call(base, "GET", "/api/sample")[1] == {"loaded": False}
+    status, body, _ = call(base, "POST", "/api/sample", {})
+    assert status == 201 and body["captures"] > 0
+    assert call(base, "GET", "/api/sample")[1] == {"loaded": True}
+    _, graph, _ = call(base, "GET", "/api/graph")
+    assert len(graph["nodes"]) >= 8
+    status, body, _ = call(base, "DELETE", "/api/sample")
+    assert status == 200
+    _, graph, _ = call(base, "GET", "/api/graph")
+    assert graph["nodes"] == []
