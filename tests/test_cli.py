@@ -23,7 +23,7 @@ def test_check_config_prints_effective_settings(capsys, tmp_path):
 
 
 def test_bad_config_exits_nonzero_with_message(capsys, tmp_path):
-    (tmp_path / "bad.toml").write_text("[server]\nprot = 1\n")
+    (tmp_path / "bad.toml").write_text("[server]\nprot = 1\n", encoding="utf-8")
     code = main(["--config", str(tmp_path / "bad.toml"), "check-config"])
     assert code == 2
     assert "server.prot" in capsys.readouterr().err
@@ -32,7 +32,7 @@ def test_bad_config_exits_nonzero_with_message(capsys, tmp_path):
 def test_token_prints_generated_token(capsys, tmp_path):
     code, out = run(capsys, tmp_path, "token")
     assert code == 0
-    assert out.out.strip() == (tmp_path / "d" / "token").read_text().strip()
+    assert out.out.strip() == (tmp_path / "d" / "token").read_text(encoding="utf-8").strip()
 
 
 def test_export_writes_vault(capsys, tmp_path):
@@ -53,7 +53,7 @@ def test_forget_by_name(capsys, tmp_path):
 
 def test_me_and_import(capsys, tmp_path):
     from test_imports import LINKEDIN
-    (tmp_path / "c.csv").write_text(LINKEDIN)
+    (tmp_path / "c.csv").write_text(LINKEDIN, encoding="utf-8")
     code, out = run(capsys, tmp_path, "import", "linkedin", str(tmp_path / "c.csv"))
     assert code == 1 and "who you are" in out.err
     code, out = run(capsys, tmp_path, "me", "Ben Vaccaro", "--email", "ben@example.com")

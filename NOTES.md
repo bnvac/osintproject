@@ -66,4 +66,8 @@
   Voices saved before default asks existed keep their old template text. Firefox scan path not run live.
   Name matching for watches is exact full-name (misses nicknames, catches namesakes; review step covers it).
   mbox import is CLI-only (browser upload of multi-GB files is impractical).
+  Windows CI was red since the photos commit (test TOML paths with backslashes, read_text without utf-8);
+  fixed. ICS times now use the file's own VTIMEZONE first (Windows has no tz database; Outlook TZIDs are
+  unknown everywhere), then zoneinfo, then local time counted as `tz_assumed_local`. Floating times are
+  local per RFC 5545 (were UTC).
 <!-- MEMORY_UPDATE_END -->

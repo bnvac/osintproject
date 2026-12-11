@@ -32,7 +32,7 @@ def store(tmp_path):
 def test_writes_entity_notes_with_links_and_sources(store, tmp_path):
     vault = tmp_path / "vault"
     export_vault(store, vault)
-    note = (vault / "Tieline" / "People" / "Jane Doe.md").read_text()
+    note = (vault / "Tieline" / "People" / "Jane Doe.md").read_text(encoding="utf-8")
     assert "tieline: managed" in note
     assert "[[Tieline/Orgs/Acme Robotics Inc|Acme Robotics Inc]]" in note
     assert "works_at" in note
@@ -42,14 +42,14 @@ def test_writes_entity_notes_with_links_and_sources(store, tmp_path):
 def test_sensitive_captures_excluded_by_default(store, tmp_path):
     vault = tmp_path / "vault"
     export_vault(store, vault)
-    allnotes = "".join(p.read_text() for p in vault.rglob("*.md"))
+    allnotes = "".join(p.read_text(encoding="utf-8") for p in vault.rglob("*.md"))
     assert "blog.example" not in allnotes
 
 
 def test_sensitive_captures_included_on_request(store, tmp_path):
     vault = tmp_path / "vault"
     export_vault(store, vault, include_sensitive=True)
-    allnotes = "".join(p.read_text() for p in vault.rglob("*.md"))
+    allnotes = "".join(p.read_text(encoding="utf-8") for p in vault.rglob("*.md"))
     assert "blog.example" in allnotes
 
 
@@ -64,8 +64,8 @@ def test_stale_managed_notes_removed_but_user_notes_kept(store, tmp_path):
     vault = tmp_path / "vault"
     people = vault / "Tieline" / "People"
     people.mkdir(parents=True)
-    (people / "Ghost.md").write_text("---\ntieline: managed\n---\nold")
-    (people / "My own note.md").write_text("hand written")
+    (people / "Ghost.md").write_text("---\ntieline: managed\n---\nold", encoding="utf-8")
+    (people / "My own note.md").write_text("hand written", encoding="utf-8")
     export_vault(store, vault)
     assert not (people / "Ghost.md").exists()
     assert (people / "My own note.md").exists()
@@ -77,9 +77,9 @@ def test_images_copied_and_embedded(store, tmp_path):
     attachments = list((vault / "Tieline" / "Attachments").iterdir())
     assert [a.read_bytes() for a in attachments] == [PNG]
     name = attachments[0].name
-    person = (vault / "Tieline" / "People" / "Jane Doe.md").read_text()
+    person = (vault / "Tieline" / "People" / "Jane Doe.md").read_text(encoding="utf-8")
     assert f"![[Tieline/Attachments/{name}|160]]" in person
-    capture = next((vault / "Tieline" / "Captures").iterdir()).read_text()
+    capture = next((vault / "Tieline" / "Captures").iterdir()).read_text(encoding="utf-8")
     assert f"![[Tieline/Attachments/{name}]]" in capture
 
 

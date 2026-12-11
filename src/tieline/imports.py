@@ -15,7 +15,7 @@ import io
 import mailbox
 import re
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 try:
@@ -160,7 +160,82 @@ def parse_vcards(text: str) -> list[dict]:
 
 # ---- iCalendar ---------------------------------------------------------------
 
-def _ics_time(value: str, params: dict[str, str]) -> datetime | None:
+_WEEKDAYS = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU": 6}
+
+
+def _offset(text: str) -> timedelta | None:
+    m = re.fullmatch(r"([+-])(\d{2})(\d{2})(\d{2})?", text.strip())
+    if not m:
+        return None
+    delta = timedelta(hours=int(m[2]), minutes=int(m[3]), seconds=int(m[4] or 0))
+    return delta if m[1] == "+" else -delta
+
+
+def _vtimezones(lines: list[str]) -> dict[str, list[dict]]:
+    """TZID -> its STANDARD/DAYLIGHT rules, from the VTIMEZONE blocks the file carries itself."""
+    zones: dict[str, list[dict]] = {}
+    for props in _blocks(lines, "VTIMEZONE"):
+        tzid, rules, cur = "", [], None
+        for name, _params, value in props:
+            if name == "TZID":
+                tzid = value.strip()
+            elif name == "BEGIN" and value.upper() in ("STANDARD", "DAYLIGHT"):
+                cur = {}
+            elif name == "END" and cur is not None:
+                if "offset" in cur and "start" in cur:
+                    rules.append(cur)
+                cur = None
+            elif cur is not None:
+                if name == "TZOFFSETTO" and _offset(value) is not None:
+                    cur["offset"] = _offset(value)
+                elif name == "DTSTART":
+                    try:
+                        cur["start"] = datetime.strptime(value.strip()[:15], "%Y%m%dT%H%M%S")
+                    except ValueError:
+                        pass
+                elif name == "RRULE":
+                    cur["rrule"] = dict(p.partition("=")[::2] for p in value.upper().split(";") if "=" in p)
+        if tzid and rules:
+            zones[tzid] = rules
+    return zones
+
+
+def _onset(rule: dict, year: int) -> datetime | None:
+    """When this rule takes effect in `year`, in local wall time."""
+    start, rr = rule["start"], rule.get("rrule")
+    if not rr:
+        return start if start.year == year else None
+    if rr.get("FREQ") != "YEARLY" or start.year > year:
+        return None
+    month = int(rr.get("BYMONTH", start.month))
+    m = re.fullmatch(r"([+-]?\d)?(MO|TU|WE|TH|FR|SA|SU)", rr.get("BYDAY", ""))
+    if not m:
+        return start.replace(year=year, month=month)
+    nth, wd = int(m[1] or 1), _WEEKDAYS[m[2]]
+    if nth > 0:
+        first = datetime(year, month, 1)
+        day = 1 + (wd - first.weekday()) % 7 + 7 * (nth - 1)
+    else:
+        nxt = datetime(year + (month == 12), month % 12 + 1, 1)
+        last = nxt - timedelta(days=1)
+        day = last.day - (last.weekday() - wd) % 7 - 7 * (-nth - 1)
+    return datetime(year, month, day, start.hour, start.minute, start.second)
+
+
+def _vtz_offset(rules: list[dict], local: datetime) -> timedelta | None:
+    best = None
+    for rule in rules:
+        for year in (local.year, local.year - 1):
+            on = _onset(rule, year)
+            if on is not None and on <= local and (best is None or on > best[0]):
+                best = (on, rule["offset"])
+                break
+    return best[1] if best else None
+
+
+def _ics_time(value: str, params: dict[str, str], zones: dict | None = None,
+              stats: dict | None = None) -> datetime | None:
+    """To UTC. Zone order: the file's own VTIMEZONE, the system tz database, else this machine's local time."""
     value = value.strip()
     try:
         if params.get("VALUE") == "DATE" or re.fullmatch(r"\d{8}", value):
@@ -170,27 +245,37 @@ def _ics_time(value: str, params: dict[str, str]) -> datetime | None:
         local = datetime.strptime(value, "%Y%m%dT%H%M%S")
     except ValueError:
         return None
-    tz = timezone.utc
-    if params.get("TZID") and ZoneInfo is not None:
+    tzid = params.get("TZID", "").strip()
+    if not tzid:
+        return local.astimezone(timezone.utc)  # floating time: the user's own clock
+    if zones and tzid in zones:
+        off = _vtz_offset(zones[tzid], local)
+        if off is not None:
+            return (local - off).replace(tzinfo=timezone.utc)
+    if ZoneInfo is not None:
         try:
-            tz = ZoneInfo(params["TZID"])
-        except Exception:  # unknown zone or no tzdata (some Windows installs)
-            tz = timezone.utc
-    return local.replace(tzinfo=tz).astimezone(timezone.utc)
+            return local.replace(tzinfo=ZoneInfo(tzid)).astimezone(timezone.utc)
+        except Exception:  # unknown zone, or no tz database (Windows without tzdata)
+            pass
+    if stats is not None:
+        stats["tz_assumed_local"] += 1
+    return local.astimezone(timezone.utc)
 
 
 def parse_ics(text: str, self_emails: set[str], max_attendees: int, now: datetime,
               self_name: str | None = None) -> tuple[list[dict], dict]:
     """Past meetings with at least one other person. Big events are skipped as noise."""
-    stats = {"future": 0, "cancelled": 0, "no_attendees": 0, "too_large": 0, "unnamed": 0}
+    stats = {"future": 0, "cancelled": 0, "no_attendees": 0, "too_large": 0, "unnamed": 0, "tz_assumed_local": 0}
     out = []
     mine = {e.lower() for e in self_emails}
-    for props in _blocks(_unfold(text), "VEVENT"):
+    lines = _unfold(text)
+    zones = _vtimezones(lines)
+    for props in _blocks(lines, "VEVENT"):
         get = lambda n: next(((v, p) for k, p, v in props if k == n), ("", {}))  # noqa: E731
         if get("STATUS")[0].strip().upper() == "CANCELLED":
             stats["cancelled"] += 1
             continue
-        when = _ics_time(*get("DTSTART"))
+        when = _ics_time(*get("DTSTART"), zones, stats)
         if when is None:
             continue
         if when > now:

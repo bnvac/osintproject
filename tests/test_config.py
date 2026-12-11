@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -7,7 +8,7 @@ from tieline.config import ConfigError, load_config, resolve_token
 
 def write(tmp_path, text):
     p = tmp_path / "config.toml"
-    p.write_text(text)
+    p.write_text(text, encoding="utf-8")
     return p
 
 
@@ -81,14 +82,14 @@ def test_token_from_env_wins(tmp_path):
 
 def test_token_from_file(tmp_path):
     tok = tmp_path / "tok"
-    tok.write_text("secret\n")
-    p = write(tmp_path, f'[server]\ntoken_file = "{tok}"\n')
+    tok.write_text("secret\n", encoding="utf-8")
+    p = write(tmp_path, f'[server]\ntoken_file = "{tok.as_posix()}"\n')
     cfg = load_config(path=p, env={}, cli={})
     assert resolve_token(cfg, env={}) == "secret"
 
 
 def test_missing_token_file_is_an_error(tmp_path):
-    p = write(tmp_path, f'[server]\ntoken_file = "{tmp_path / "nope"}"\n')
+    p = write(tmp_path, f'[server]\ntoken_file = "{(tmp_path / "nope").as_posix()}"\n')
     cfg = load_config(path=p, env={}, cli={})
     with pytest.raises(ConfigError, match="token"):
         resolve_token(cfg, env={})
@@ -144,7 +145,7 @@ def test_macos_respects_explicit_xdg(tmp_path):
 def test_config_file_read_as_utf8(tmp_path):
     p = tmp_path / "c.toml"
     p.write_bytes('[paths]\nvault_dir = "/home/zoë/Vault"\n'.encode("utf-8"))
-    assert str(load_config(path=p, env={}, cli={}).paths.vault_dir) == "/home/zoë/Vault"
+    assert load_config(path=p, env={}, cli={}).paths.vault_dir == Path("/home/zoë/Vault")
 
 
 def test_new_sections_have_safe_defaults(tmp_path):

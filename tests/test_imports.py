@@ -1,6 +1,8 @@
 import mailbox
 from datetime import datetime, timezone
 
+import pytest
+
 from tieline.imports import mail_records, name_from_email, parse_ics, parse_linkedin_csv, parse_vcards
 
 NOW = datetime(2026, 12, 10, tzinfo=timezone.utc)
@@ -52,8 +54,16 @@ def test_vcards_parse_names_orgs_and_folded_lines():
     assert recs[1]["key"].startswith("vcard:")
 
 
+VTZ_NY = (
+    "BEGIN:VTIMEZONE\r\nTZID:{tzid}\r\n"
+    "BEGIN:DAYLIGHT\r\nTZOFFSETFROM:-0500\r\nTZOFFSETTO:-0400\r\nDTSTART:19700308T020000\r\n"
+    "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU\r\nEND:DAYLIGHT\r\n"
+    "BEGIN:STANDARD\r\nTZOFFSETFROM:-0400\r\nTZOFFSETTO:-0500\r\nDTSTART:19701101T020000\r\n"
+    "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n"
+)
+
 ICS = (
-    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" + VTZ_NY.format(tzid="America/New_York") +
     "BEGIN:VEVENT\r\nUID:m1\r\nSUMMARY:Coffee with Maya\r\nDTSTART:20261201T150000Z\r\n"
     "ORGANIZER;CN=Ben Vaccaro:mailto:ben@example.com\r\n"
     "ATTENDEE;CN=\"Chen, Maya\";PARTSTAT=ACCEPTED:mailto:maya@northwind.example\r\n"
@@ -76,7 +86,43 @@ def test_ics_meetings_become_met_records_without_you():
     assert coffee["people"] == [{"name": "Maya Chen"}] and coffee["relation"] == "met"
     assert coffee["title"] == "Coffee with Maya" and coffee["kind"] == "meeting"
     assert [p["name"] for p in recs[1]["people"]] == ["Theo Okafor"]  # x@y has no derivable name
-    assert stats == {"future": 1, "cancelled": 1, "no_attendees": 1, "too_large": 0, "unnamed": 1}
+    assert stats == {"future": 1, "cancelled": 1, "no_attendees": 1, "too_large": 0, "unnamed": 1,
+                     "tz_assumed_local": 0}
+
+
+def _one_event(dtstart: str, vtz: str = "") -> str:
+    return ("BEGIN:VCALENDAR\r\n" + vtz + "BEGIN:VEVENT\r\nUID:e\r\nSUMMARY:Sync\r\n" + dtstart + "\r\n"
+            "ATTENDEE;CN=Theo Okafor:mailto:theo@kestrel.example\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+
+
+def test_ics_uses_the_files_own_timezone_definitions():
+    # Outlook names zones like this; no tz database knows them, on any OS.
+    vtz = VTZ_NY.format(tzid="Eastern Standard Time")
+    winter, _ = parse_ics(_one_event('DTSTART;TZID="Eastern Standard Time":20261120T090000', vtz), set(), 25, NOW)
+    summer, _ = parse_ics(_one_event('DTSTART;TZID="Eastern Standard Time":20260701T090000', vtz), set(), 25, NOW)
+    assert winter[0]["when"].isoformat() == "2026-11-20T14:00:00+00:00"
+    assert summer[0]["when"].isoformat() == "2026-07-01T13:00:00+00:00"
+    # the hour after the spring-forward and the day before fall-back
+    edge, _ = parse_ics(_one_event('DTSTART;TZID="Eastern Standard Time":20260308T030000', vtz), set(), 25, NOW)
+    assert edge[0]["when"].isoformat() == "2026-03-08T07:00:00+00:00"
+    edge, _ = parse_ics(_one_event('DTSTART;TZID="Eastern Standard Time":20261031T090000', vtz), set(), 25, NOW)
+    assert edge[0]["when"].isoformat() == "2026-10-31T13:00:00+00:00"
+
+
+def test_ics_unknown_zone_assumes_local_time_and_says_so():
+    recs, stats = parse_ics(_one_event("DTSTART;TZID=Nowhere/Zone:20261120T090000"), set(), 25, NOW)
+    assert recs[0]["when"] == datetime(2026, 11, 20, 9, 0).astimezone(timezone.utc)
+    assert stats["tz_assumed_local"] == 1
+
+
+def test_ics_zone_database_when_no_definition_in_file():
+    zoneinfo = pytest.importorskip("zoneinfo")
+    try:
+        zoneinfo.ZoneInfo("Europe/Paris")
+    except zoneinfo.ZoneInfoNotFoundError:
+        pytest.skip("no IANA tz database on this machine (Windows without tzdata)")
+    recs, stats = parse_ics(_one_event("DTSTART;TZID=Europe/Paris:20261120T090000"), set(), 25, NOW)
+    assert recs[0]["when"].isoformat() == "2026-11-20T08:00:00+00:00" and stats["tz_assumed_local"] == 0
 
 
 def test_ics_large_meetings_are_noise():

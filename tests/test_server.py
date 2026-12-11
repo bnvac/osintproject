@@ -18,7 +18,7 @@ def server(tmp_path):
     def start(**cfg_overrides):
         toml = tmp_path / "c.toml"
         extra = cfg_overrides.pop("toml", "")
-        toml.write_text(f'[paths]\ndata_dir = "{tmp_path / "data"}"\nvault_dir = "{tmp_path / "vault"}"\n{extra}')
+        toml.write_text(f'[paths]\ndata_dir = "{(tmp_path / "data").as_posix()}"\nvault_dir = "{(tmp_path / "vault").as_posix()}"\n{extra}', encoding="utf-8")
         cfg = load_config(path=toml, env={}, cli={"port": 0})
         srv = make_server(cfg, token=TOKEN)
         t = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -352,7 +352,7 @@ def test_port_in_use_reports_the_real_error(server, tmp_path):
     base = server()
     port = int(base.rsplit(":", 1)[1])
     toml = tmp_path / "c2.toml"
-    toml.write_text(f'[paths]\ndata_dir = "{tmp_path / "data2"}"\n')
+    toml.write_text(f'[paths]\ndata_dir = "{(tmp_path / "data2").as_posix()}"\n', encoding="utf-8")
     cfg = load_config(path=toml, env={}, cli={"port": port})
     with pytest.raises(OSError):
         make_server(cfg, token=TOKEN)
