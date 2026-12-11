@@ -7,126 +7,24 @@ extension origins (by scheme), so ordinary websites cannot read or write.
 from __future__ import annotations
 
 import hmac
+import secrets
 import importlib.resources
 import json
 import logging
 import threading
-from datetime import datetime, timezone
-from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from . import sample
+from . import mcp, sample, service
 from .config import Config
 from .extract import extract_identifiers, redact_hard_identifiers, sensitive_categories, suggest_entities
-from .imaging import ImageError, decode_data_url, strip_metadata
-from .scoring import strongest_path, tie_strengths
-from .store import KINDS, Store
+from .scoring import strongest_path
+from .service import ApiError, build_graph, prepare_capture, prepare_image
+from .store import Store
 from .vault import export_vault
+from .watch import Watcher
 
 log = logging.getLogger("tieline.server")
-MAX_IMAGES = 20
-
-
-class ApiError(Exception):
-    def __init__(self, status: int, message: str):
-        super().__init__(message)
-        self.status = status
-
-
-def build_graph(store: Store, cfg: Config, now: datetime | None = None) -> dict:
-    strengths = tie_strengths(
-        store.evidence(now=now or datetime.now(timezone.utc)),
-        explicit_weight=cfg.scoring.explicit_weight,
-        co_mention_weight=cfg.scoring.co_mention_weight,
-        half_life_days=cfg.scoring.half_life_days,
-    )
-    types = store.relation_types()
-    nodes = [{"id": e["id"], "name": e["name"], "kind": e["kind"], "mentions": e["mentions"],
-              "photo_image_id": e["photo_image_id"]}
-             for e in store.list_entities()]
-    edges = [{"source": a, "target": b, "strength": round(s, 4),
-              "types": sorted(types.get((min(a, b), max(a, b)), ()))}
-             for (a, b), s in strengths.items()]
-    return {"nodes": nodes, "edges": edges}
-
-
-def prepare_image(item, default_role: str = "photo") -> dict:
-    """Decode a data: URL, verify the real format, strip EXIF/XMP/comments."""
-    if isinstance(item, str):
-        item = {"data": item}
-    if not isinstance(item, dict):
-        raise ApiError(400, "each image must be an object with a data: URL in 'data'")
-    try:
-        mime, data = decode_data_url(item.get("data"))
-        data = strip_metadata(data, mime)
-    except ImageError as e:
-        raise ApiError(400, str(e)) from None
-    src = item.get("source_url")
-    entity = item.get("entity")
-    if src is not None and not isinstance(src, str) or entity is not None and not isinstance(entity, str):
-        raise ApiError(400, "image source_url and entity must be strings")
-    return {"data": data, "mime": mime, "role": item.get("role") or default_role,
-            "source_url": src or None, "entity": entity or None}
-
-
-def _str_list(v, name) -> list[str]:
-    if v is None:
-        return []
-    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
-        raise ApiError(400, f"{name} must be a list of strings")
-    return v
-
-
-def prepare_capture(payload: dict, cfg: Config) -> dict:
-    """Validate, redact and classify an incoming capture. Returns kwargs for Store.add_capture."""
-    if not isinstance(payload, dict):
-        raise ApiError(400, "body must be a JSON object")
-    url = payload.get("url")
-    if not isinstance(url, str) or not url.strip():
-        raise ApiError(400, "url is required")
-    fields = {}
-    for k in ("title", "text", "note", "kind"):
-        v = payload.get(k, "")
-        if not isinstance(v, str):
-            raise ApiError(400, f"{k} must be a string")
-        fields[k] = redact_hard_identifiers(v)
-    entities = payload.get("entities", [])
-    relations = payload.get("relations", [])
-    if not isinstance(entities, list) or not all(
-        isinstance(e, dict) and isinstance(e.get("name"), str) and e.get("kind") in KINDS for e in entities
-    ):
-        raise ApiError(400, f"entities must be a list of {{name, kind}} with kind in {', '.join(KINDS)}")
-    if not isinstance(relations, list) or not all(
-        isinstance(r, dict) and isinstance(r.get("src"), str) and isinstance(r.get("dst"), str) for r in relations
-    ):
-        raise ApiError(400, "relations must be a list of {src, dst, type}")
-
-    categories = sensitive_categories(" ".join((fields["title"], fields["text"], fields["note"])))
-    if categories and cfg.privacy.sensitive_policy == "block":
-        raise ApiError(422, f"capture touches sensitive categories: {', '.join(sorted(categories))}; policy is block")
-
-    raw_images = payload.get("images") or []
-    if not isinstance(raw_images, list):
-        raise ApiError(400, "images must be a list")
-    if payload.get("screenshot"):
-        raw_images = [*raw_images, {"data": payload["screenshot"], "role": "screenshot"}]
-    if len(raw_images) > MAX_IMAGES:
-        raise ApiError(400, f"at most {MAX_IMAGES} images per capture")
-    images = [prepare_image(i) for i in raw_images]
-    return dict(
-        url=url.strip(),
-        title=fields["title"],
-        text=fields["text"],
-        note=fields["note"],
-        kind=fields["kind"] or "selection",
-        tags=_str_list(payload.get("tags"), "tags"),
-        identifiers=extract_identifiers(fields["text"] + "\n" + fields["note"]),
-        sensitive=sorted(categories),
-        images=images,
-        entities=[{"name": e["name"], "kind": e["kind"]} for e in entities],
-        relations=[{"src": r["src"], "dst": r["dst"], "type": str(r.get("type") or "related_to")} for r in relations],
-    )
 
 
 class TielineServer(ThreadingHTTPServer):
@@ -141,9 +39,17 @@ class TielineServer(ThreadingHTTPServer):
             n = self.store.purge(cfg.privacy.retention_days)
             if n:
                 log.info("retention: purged %d captures older than %d days", n, cfg.privacy.retention_days)
+        self.mcp_sessions: dict[str, dict] = {}
+        self.watcher = None  # set before binding: a failed bind calls server_close()
         super().__init__((cfg.server.host, cfg.server.port), Handler)
+        self.watcher = Watcher(self.store, cfg, self.lock) if cfg.watch.enabled else None
+        if self.watcher:
+            self.watcher.start()
+            log.info("watchlists on: checking every %d minutes", cfg.watch.tick_minutes)
 
     def server_close(self) -> None:
+        if self.watcher:
+            self.watcher.stop()
         super().server_close()
         self.store.close()
 
@@ -163,7 +69,7 @@ class Handler(BaseHTTPRequestHandler):
         scheme = origin.split("://", 1)[0] if "://" in origin else ""
         if scheme and scheme in self.server.cfg.server.allowed_origin_schemes:
             self.send_header("Access-Control-Allow-Origin", origin)
-            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Session-Id, Mcp-Protocol-Version")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
             self.send_header("Access-Control-Max-Age", "600")
         self.send_header("Vary", "Origin")
@@ -203,23 +109,70 @@ class Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             raise ApiError(400, "body is not valid JSON") from None
 
+    def _drain(self) -> None:
+        if self.command == "POST":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if 0 < length <= self.server.cfg.server.max_body_bytes:
+                    self.rfile.read(length)
+            except ValueError:
+                pass
+
+    def _mcp(self) -> None:
+        """Streamable HTTP transport: POST one JSON-RPC message or batch, JSON back."""
+        origin = self.headers.get("Origin", "")
+        if origin and origin.split("://", 1)[0] not in self.server.cfg.server.allowed_origin_schemes:
+            self._drain()
+            return self._json(403, {"error": "origin not allowed"})
+        if not self._authorized():
+            self._drain()
+            return self._send(401, b'{"error": "missing or invalid token"}', "application/json",
+                              {"WWW-Authenticate": 'Bearer realm="tieline"'})
+        if self.command != "POST":
+            if self.command == "DELETE":
+                self.server.mcp_sessions.pop(self.headers.get("Mcp-Session-Id", ""), None)
+                return self._send(200, b"", "text/plain")
+            return self._send(405, b"", "text/plain", {"Allow": "POST, DELETE"})
+        try:
+            msg = self._body()
+        except ApiError as e:
+            return self._json(e.status, mcp._error(None, -32700, str(e)))
+        sid = self.headers.get("Mcp-Session-Id")
+        sessions = self.server.mcp_sessions
+        initializing = isinstance(msg, dict) and msg.get("method") == "initialize"
+        if sid and sid not in sessions and not initializing:
+            return self._json(404, mcp._error(None, -32001, "unknown session; initialize again"))
+        session = {} if initializing else sessions.get(sid, {})
+        ctx = mcp.Ctx(self.server.store, self.server.cfg, agent=mcp.agent_label(session.get("agent", "agent")))
+        try:
+            with self.server.lock:
+                out = mcp.handle(msg, ctx, session)
+        except Exception:
+            log.exception("unhandled error in mcp")
+            out = mcp._error(msg.get("id") if isinstance(msg, dict) else None, -32603, "internal error")
+        extra = {}
+        if initializing and isinstance(out, dict) and "result" in out:
+            sid = secrets.token_urlsafe(18)
+            if len(sessions) >= 200:
+                sessions.pop(next(iter(sessions)))
+            sessions[sid] = session
+            extra["Mcp-Session-Id"] = sid
+        if out is None:
+            return self._send(202, b"", "text/plain", extra)
+        return self._send(200, json.dumps(out, default=str).encode(), "application/json", extra)
+
     def _dispatch(self) -> None:
         parts = urlsplit(self.path)
         path = parts.path.rstrip("/") or "/"
         if self.command in ("GET", "HEAD") and path in ("/", "/index.html"):
             html = importlib.resources.files("tieline").joinpath("web/index.html").read_bytes()
             return self._send(200, html, "text/html; charset=utf-8")
+        if path == "/mcp":
+            return self._mcp()
         if not path.startswith("/api/"):
             return self._json(404, {"error": "not found"})
         if not self._authorized():
-            # drain body so the client sees the 401 rather than a reset
-            if self.command == "POST":
-                try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                    if 0 < length <= self.server.cfg.server.max_body_bytes:
-                        self.rfile.read(length)
-                except ValueError:
-                    pass
+            self._drain()  # so the client sees the 401 rather than a reset
             return self._json(401, {"error": "missing or invalid token"})
         try:
             with self.server.lock:
@@ -245,6 +198,14 @@ class Handler(BaseHTTPRequestHandler):
             if not raw.isdigit():
                 raise ApiError(404, "no such entity")
             return int(raw)
+
+        def num(raw: str, what: str) -> int:
+            if not raw.isdigit():
+                raise ApiError(404, f"no such {what}")
+            return int(raw)
+
+        def arg(name: str, default: str = "") -> str:
+            return (q.get(name) or [default])[0]
 
         match method, seg:
             case "GET", ["health"]:
@@ -320,6 +281,66 @@ class Handler(BaseHTTPRequestHandler):
                 ids = strongest_path(strengths, a, b)
                 byid = {n["id"]: n for n in g["nodes"]}
                 return 200, {"path": [byid[i] for i in ids] if ids else None}
+            case "GET", ["me"]:
+                return 200, {"me": store.get_self()}
+            case "POST", ["me"]:
+                return 200, {"me": service.set_me(store, self._body())}
+            case "GET", ["voice"]:
+                return 200, service.get_voice(store)
+            case "POST", ["voice"]:
+                return 200, service.set_voice(store, self._body())
+            case "POST", ["voice", "preview"]:
+                me = store.get_self()
+                return 200, service.preview_voice(self._body(), me["name"] if me else "")
+            case "POST", ["voice", "style"]:
+                return 200, service.suggest_style(self._body())
+            case "POST", ["import"]:
+                b = self._body()
+                if not isinstance(b.get("content"), str):
+                    raise ApiError(400, "content (the file's text) is required")
+                return 200, service.run_import(store, cfg, str(b.get("kind")), text=b["content"])
+            case "GET", ["entities", eid, "dossier"]:
+                return 200, service.dossier(store, cfg, entity_id(eid))
+            case "POST", ["entities", eid, "tone"]:
+                return 200, service.set_tone(store, service.resolve_entity(store, entity_id(eid)), self._body().get("tone"))
+            case "GET", ["intro"]:
+                return 200, service.intro_path(store, cfg, arg("to"), arg("from") or None)
+            case "POST", ["outreach"]:
+                b = self._body()
+                return 200, service.draft_outreach(store, cfg, b.get("entity"), b.get("goal") or "", b.get("tone"))
+            case "GET", ["watches"]:
+                return 200, {"watches": store.list_watches(), "enabled": cfg.watch.enabled}
+            case "POST", ["watches"]:
+                return 201, service.add_watch(store, cfg, self._body())
+            case "GET", ["watches", "suggest"]:
+                return 200, {"suggestions": service.suggest_watches(store, entity_id(arg("entity")))}
+            case "POST", ["watches", wid]:
+                w = store.get_watch(num(wid, "watch"))
+                if w is None:
+                    raise ApiError(404, "no such watch")
+                b = self._body()
+                if "enabled" in b:
+                    store.set_watch_enabled(w["id"], bool(b["enabled"]))
+                if b.get("run"):
+                    if self.server.watcher is None:
+                        raise ApiError(409, "watchlists are off: set watch.enabled = true and restart")
+                    store.mark_watch_due(w["id"])
+                    self.server.watcher.wake()
+                return 200, store.get_watch(w["id"])
+            case "DELETE", ["watches", wid]:
+                store.delete_watch(num(wid, "watch"))
+                return 200, {"ok": True}
+            case "GET", ["updates"]:
+                return 200, {"updates": service.list_updates(store, arg("status", "pending"))}
+            case "POST", ["updates", uid]:
+                return 200, service.review_update(store, cfg, num(uid, "update"), str(self._body().get("action")))
+            case "POST", ["scan"]:
+                return 200, service.scan_page(store, self._body())
+            case "GET", ["agents"]:
+                host = cfg.server.host if cfg.server.host not in ("0.0.0.0", "::") else "127.0.0.1"
+                url = f"http://{host}:{self.server.server_address[1]}/mcp"
+                return 200, {"mode": cfg.agents.mode, "include_sensitive": cfg.agents.include_sensitive,
+                             "mcp_url": url, "tools": [t.name for t in mcp._tools_for(cfg)]}
             case "GET", ["sample"]:
                 return 200, {"loaded": sample.sample_loaded(store)}
             case "POST", ["sample"]:

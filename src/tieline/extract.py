@@ -25,7 +25,7 @@ _LEADING_STOP = {
     "She", "He", "They", "We", "You", "It", "His", "Her", "Their", "Our", "My", "Dear", "Hi", "Hello",
     "Thanks", "And", "But", "Or", "If", "As", "Mr", "Mrs", "Ms", "Dr", "Prof",
     "CEO", "CTO", "CFO", "COO", "CMO", "CIO", "VP", "SVP", "EVP", "President", "Chair", "Chairman",
-    "Director", "Founder", "Cofounder", "Partner", "Former", "Ex", "Our", "Your", "New",
+    "Director", "Founder", "Cofounder", "Partner", "Former", "Ex", "Your", "New",
 }
 _ANY_STOP = {
     "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",

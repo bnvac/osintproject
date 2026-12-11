@@ -9,12 +9,23 @@ const MENUS = [
   { id: "tieline-link", title: "Capture link to Tieline", contexts: ["link"] },
   { id: "tieline-image", title: "Capture image to Tieline", contexts: ["image"] },
   { id: "tieline-shot", title: "Capture page + screenshot to Tieline", contexts: ["page", "selection"] },
+  { id: "tieline-scan", title: "Scan page for people (Tieline)", contexts: ["page"] },
 ];
 
 ext.runtime.onInstalled.addListener(async () => {
   await ext.contextMenus.removeAll();
   for (const m of MENUS) ext.contextMenus.create(m);
 });
+
+// Structured people/org data the page publishes (schema.org) plus its text. See scan.js.
+async function scanTab(tabId) {
+  try {
+    const [res] = await ext.scripting.executeScript({ target: { tabId }, files: ["scan.js"] });
+    return res?.result || { structured: [], text: "" };
+  } catch {
+    return { structured: [], text: "" };
+  }
+}
 
 async function pageText(tabId) {
   try {
@@ -83,6 +94,12 @@ ext.contextMenus.onClicked.addListener(async (info, tab) => {
       draft.url = info.linkUrl;
       draft.title = info.linkText || info.linkUrl;
       break;
+    case "tieline-scan": {
+      const found = await scanTab(tab.id);
+      draft.text = found.text;
+      draft.scan = found.structured;
+      break;
+    }
     case "tieline-shot":
       draft.text = info.selectionText || (await pageText(tab.id));
       draft.kind = "screenshot";

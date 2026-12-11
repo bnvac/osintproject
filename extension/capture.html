@@ -13,6 +13,7 @@
   <label>Text <textarea id="text" rows="6" placeholder="Selected or page text (edit freely)"></textarea></label>
   <div class="row">
     <button id="usepage" type="button">Use full page text</button>
+    <button id="scanpage" type="button" title="Read the people and organisations this page publishes as structured data">Scan page</button>
     <label class="inline"><input type="checkbox" id="shot"> Screenshot</label>
   </div>
 
@@ -24,6 +25,7 @@
   </div>
 
   <h3>Who / what is this about? <button id="rescan" type="button" class="small">Re-scan</button></h3>
+  <div id="known" class="muted" hidden></div>
   <div id="entities"></div>
   <div class="row">
     <input id="newname" placeholder="Add a name">
@@ -33,6 +35,7 @@
 
   <h3>Connections</h3>
   <div id="relations"></div>
+  <div id="proposed"></div>
   <div class="row">
     <select id="rsrc"></select>
     <input id="rtype" list="rtypes" placeholder="works_at" size="10">

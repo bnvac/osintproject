@@ -17,7 +17,9 @@ from typing import Any, Iterable
 KINDS = ("person", "org", "place", "topic")
 IMAGE_ROLES = ("photo", "screenshot")
 IMAGE_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+UPDATE_STATUSES = ("pending", "accepted", "dismissed")
+WATCH_KINDS = ("rss", "page", "edgar")
 
 _SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -32,7 +34,8 @@ CREATE TABLE IF NOT EXISTS captures (
     identifiers TEXT NOT NULL DEFAULT '{}',
     sensitive TEXT NOT NULL DEFAULT '[]',
     screenshot TEXT,  -- v0 only; migrated into images
-    captured_at TEXT NOT NULL
+    captured_at TEXT NOT NULL,
+    import_key TEXT   -- stable id of an imported record, so re-imports do not duplicate
 );
 CREATE TABLE IF NOT EXISTS entities (
     id INTEGER PRIMARY KEY,
@@ -41,6 +44,7 @@ CREATE TABLE IF NOT EXISTS entities (
     key TEXT NOT NULL,
     created_at TEXT NOT NULL,
     photo_image_id INTEGER REFERENCES images(id) ON DELETE SET NULL,
+    tone TEXT,        -- outreach tone override for this person
     UNIQUE (kind, key)
 );
 CREATE TABLE IF NOT EXISTS images (
@@ -71,6 +75,37 @@ CREATE TABLE IF NOT EXISTS relations (
     capture_id INTEGER REFERENCES captures(id) ON DELETE CASCADE,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS watches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    target TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    entity_id INTEGER REFERENCES entities(id) ON DELETE CASCADE,
+    interval_hours INTEGER NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_checked TEXT,
+    last_error TEXT,
+    state TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS updates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    watch_id INTEGER REFERENCES watches(id) ON DELETE CASCADE,
+    url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    entity_ids TEXT NOT NULL DEFAULT '[]',
+    fingerprint TEXT NOT NULL UNIQUE,
+    found_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    capture_id INTEGER REFERENCES captures(id) ON DELETE SET NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS captures_import_key ON captures(import_key) WHERE import_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS updates_status ON updates(status, found_at);
 CREATE INDEX IF NOT EXISTS mentions_entity ON mentions(entity_id);
 CREATE INDEX IF NOT EXISTS relations_src ON relations(src);
 CREATE INDEX IF NOT EXISTS relations_dst ON relations(dst);
@@ -98,6 +133,9 @@ class Store:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.db_path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA busy_timeout = 5000")
+        self.db.execute("PRAGMA journal_mode = WAL")      # readers (agents, UI) do not block imports
+        self.db.execute("PRAGMA synchronous = NORMAL")
         self._migrate()
 
     def _migrate(self) -> None:
@@ -105,9 +143,16 @@ class Store:
         if version >= SCHEMA_VERSION:
             self.db.execute("PRAGMA foreign_keys = ON")
             return
-        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(entities)")}
-        if cols and "photo_image_id" not in cols:
+        def cols(table: str) -> set[str]:
+            return {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}
+
+        ent, caps = cols("entities"), cols("captures")
+        if ent and "photo_image_id" not in ent:
             self.db.execute("ALTER TABLE entities ADD COLUMN photo_image_id INTEGER REFERENCES images(id) ON DELETE SET NULL")
+        if ent and "tone" not in ent:
+            self.db.execute("ALTER TABLE entities ADD COLUMN tone TEXT")
+        if caps and "import_key" not in caps:
+            self.db.execute("ALTER TABLE captures ADD COLUMN import_key TEXT")
         self.db.executescript(_SCHEMA)
         with self.db:
             for row in self.db.execute("SELECT id, screenshot, captured_at FROM captures WHERE screenshot IS NOT NULL").fetchall():
@@ -142,6 +187,7 @@ class Store:
         entities: list[dict] = (),
         relations: list[dict] = (),
         captured_at: datetime | None = None,
+        import_key: str | None = None,
     ) -> dict[str, Any]:
         for e in entities:
             if e.get("kind") not in KINDS:
@@ -158,10 +204,10 @@ class Store:
         try:
             with self.db:
                 cur = self.db.execute(
-                    "INSERT INTO captures (url, title, text, note, kind, tags, identifiers, sensitive, captured_at)"
-                    " VALUES (?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO captures (url, title, text, note, kind, tags, identifiers, sensitive, captured_at,"
+                    " import_key) VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (url, title, text, note, kind, json.dumps(list(tags)), json.dumps(identifiers or {}),
-                     json.dumps(sorted(set(sensitive))), when),
+                     json.dumps(sorted(set(sensitive))), when, import_key),
                 )
                 cap_id = cur.lastrowid
                 ids: dict[str, int] = {}
@@ -248,11 +294,15 @@ class Store:
             self.db.execute("UPDATE entities SET photo_image_id=? WHERE id=?", (image_id, entity_id))
 
     def forget_entity(self, entity_id: int) -> dict[str, int]:
-        """Remove an entity, its links, and any capture left about nobody."""
+        """Remove an entity, its links, watches and updates about it, and any capture left about nobody."""
         with self.db:
             caps = [r["capture_id"] for r in self.db.execute(
                 "SELECT capture_id FROM mentions WHERE entity_id=?", (entity_id,))]
+            self.db.execute("DELETE FROM updates WHERE EXISTS (SELECT 1 FROM json_each(updates.entity_ids)"
+                            " WHERE value = ?)", (entity_id,))
             self.db.execute("DELETE FROM entities WHERE id=?", (entity_id,))
+            if self._self_id() == entity_id:
+                self.db.execute("DELETE FROM settings WHERE key='self'")
             orphans = [c for c in caps if not self.db.execute(
                 "SELECT 1 FROM mentions WHERE capture_id=?", (c,)).fetchone()]
             removed = self._delete_captures(orphans)
@@ -267,7 +317,14 @@ class Store:
                 raise ValueError("both entities must exist")
             self.db.execute(
                 "UPDATE entities SET photo_image_id = COALESCE(photo_image_id,"
-                " (SELECT photo_image_id FROM entities WHERE id=?)) WHERE id=?", (drop_id, keep_id))
+                " (SELECT photo_image_id FROM entities WHERE id=?)),"
+                " tone = COALESCE(tone, (SELECT tone FROM entities WHERE id=?)) WHERE id=?", (drop_id, drop_id, keep_id))
+            self.db.execute("UPDATE watches SET entity_id=? WHERE entity_id=?", (keep_id, drop_id))
+            for row in self.db.execute("SELECT id, entity_ids FROM updates").fetchall():
+                ids = json.loads(row["entity_ids"])
+                if drop_id in ids:
+                    ids = sorted({keep_id if i == drop_id else i for i in ids})
+                    self.db.execute("UPDATE updates SET entity_ids=? WHERE id=?", (json.dumps(ids), row["id"]))
             self.db.execute("UPDATE OR IGNORE mentions SET entity_id=? WHERE entity_id=?", (keep_id, drop_id))
             self.db.execute("UPDATE relations SET src=? WHERE src=?", (keep_id, drop_id))
             self.db.execute("UPDATE relations SET dst=? WHERE dst=?", (keep_id, drop_id))
@@ -291,6 +348,7 @@ class Store:
         self.db.execute(
             "DELETE FROM entities WHERE id NOT IN (SELECT entity_id FROM mentions)"
             " AND id NOT IN (SELECT src FROM relations) AND id NOT IN (SELECT dst FROM relations)"
+            " AND id IS NOT (SELECT json_extract(value, '$.entity_id') FROM settings WHERE key='self')"
         )
 
     def purge(self, older_than_days: int, now: datetime | None = None) -> int:
@@ -301,6 +359,7 @@ class Store:
             ids = [r["id"] for r in self.db.execute("SELECT id FROM captures WHERE captured_at < ?", (cutoff,))]
             removed = self._delete_captures(ids)
             self._delete_orphan_entities()
+            self.db.execute("DELETE FROM updates WHERE status != 'accepted' AND found_at < ?", (cutoff,))
         return removed
 
     def _delete_captures(self, ids: list[int]) -> int:
@@ -360,7 +419,7 @@ class Store:
 
     def get_entity(self, entity_id: int) -> dict | None:
         row = self.db.execute(
-            "SELECT id, kind, name, created_at, photo_image_id FROM entities WHERE id=?", (entity_id,)).fetchone()
+            "SELECT id, kind, name, created_at, photo_image_id, tone FROM entities WHERE id=?", (entity_id,)).fetchone()
         if row is None:
             return None
         d = dict(row)
@@ -403,3 +462,150 @@ class Store:
             key = (min(r["src"], r["dst"]), max(r["src"], r["dst"]))
             out.setdefault(key, set()).add(r["type"])
         return out
+
+    # ---- settings and you ----------------------------------------------------
+
+    def get_setting(self, key: str, default: Any = None) -> Any:
+        row = self.db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return json.loads(row["value"]) if row else default
+
+    def set_setting(self, key: str, value: Any) -> None:
+        with self.db:
+            self.db.execute("INSERT INTO settings (key, value) VALUES (?,?)"
+                            " ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, json.dumps(value)))
+
+    def _self_id(self) -> int | None:
+        me = self.get_setting("self")
+        return me.get("entity_id") if isinstance(me, dict) else None
+
+    def get_self(self) -> dict | None:
+        me = self.get_setting("self")
+        if not isinstance(me, dict) or not self.db.execute(
+                "SELECT 1 FROM entities WHERE id=?", (me.get("entity_id"),)).fetchone():
+            return None
+        return {"name": me["name"], "emails": me.get("emails", []), "entity_id": me["entity_id"]}
+
+    def set_self(self, name: str, emails: list[str] | None = None) -> int:
+        """Make NAME the person at the centre of the graph. Renames, or adopts an existing entity."""
+        name = name.strip()
+        key = normalize(name)
+        if not key:
+            raise ValueError("your name must not be empty")
+        current = self.get_self()
+        emails = [e.strip().lower() for e in (emails if emails is not None else (current or {}).get("emails", []))
+                  if e.strip()]
+        existing = self.find_entity(name, "person")
+        when = _iso(_now())
+        if current is None:
+            eid = existing or self.db.execute(
+                "INSERT INTO entities (kind, name, key, created_at) VALUES ('person',?,?,?)", (name, key, when)).lastrowid
+        else:
+            eid = current["entity_id"]
+            if existing is not None and existing != eid:
+                self.merge_entities(eid, existing)
+            with self.db:
+                self.db.execute("UPDATE entities SET name=?, key=? WHERE id=?", (name, key, eid))
+        self.set_setting("self", {"name": name, "emails": emails, "entity_id": eid})
+        return eid
+
+    def set_entity_tone(self, entity_id: int, tone: str | None) -> None:
+        with self.db:
+            self.db.execute("UPDATE entities SET tone=? WHERE id=?", (tone, entity_id))
+
+    def capture_by_import_key(self, key: str) -> int | None:
+        row = self.db.execute("SELECT id FROM captures WHERE import_key=?", (key,)).fetchone()
+        return row["id"] if row else None
+
+    # ---- watches and updates ---------------------------------------------------
+
+    def _watch_dict(self, row: sqlite3.Row) -> dict:
+        d = dict(row)
+        d["enabled"] = bool(d["enabled"])
+        d["state"] = json.loads(d["state"])
+        return d
+
+    def add_watch(self, *, kind: str, target: str, label: str, entity_id: int | None, interval_hours: int) -> int:
+        if kind not in WATCH_KINDS:
+            raise ValueError(f"watch kind must be one of {', '.join(WATCH_KINDS)}")
+        with self.db:
+            return self.db.execute(
+                "INSERT INTO watches (kind, target, label, entity_id, interval_hours, created_at) VALUES (?,?,?,?,?,?)",
+                (kind, target, label, entity_id, interval_hours, _iso(_now()))).lastrowid
+
+    def get_watch(self, watch_id: int) -> dict | None:
+        row = self.db.execute("SELECT * FROM watches WHERE id=?", (watch_id,)).fetchone()
+        return self._watch_dict(row) if row else None
+
+    def list_watches(self) -> list[dict]:
+        return [self._watch_dict(r) for r in self.db.execute(
+            "SELECT w.*, e.name AS entity_name FROM watches w LEFT JOIN entities e ON e.id=w.entity_id ORDER BY w.id")]
+
+    def due_watches(self, now: datetime) -> list[dict]:
+        out = []
+        for w in self.list_watches():
+            if not w["enabled"]:
+                continue
+            last = datetime.fromisoformat(w["last_checked"]) if w["last_checked"] else None
+            if last is None or now - last >= timedelta(hours=w["interval_hours"]):
+                out.append(w)
+        return out
+
+    def record_watch_check(self, watch_id: int, when: datetime, state: dict, error: str | None) -> None:
+        with self.db:
+            self.db.execute("UPDATE watches SET last_checked=?, state=?, last_error=? WHERE id=?",
+                            (_iso(when), json.dumps(state), error, watch_id))
+
+    def mark_watch_due(self, watch_id: int) -> None:
+        with self.db:
+            self.db.execute("UPDATE watches SET last_checked=NULL WHERE id=?", (watch_id,))
+
+    def set_watch_enabled(self, watch_id: int, enabled: bool) -> None:
+        with self.db:
+            self.db.execute("UPDATE watches SET enabled=? WHERE id=?", (int(enabled), watch_id))
+
+    def delete_watch(self, watch_id: int) -> None:
+        with self.db:
+            self.db.execute("DELETE FROM watches WHERE id=?", (watch_id,))
+
+    def add_update(self, watch_id: int | None, *, url: str, title: str, summary: str, entity_ids: list[int],
+                   fingerprint: str, found_at: datetime) -> int | None:
+        """A finding for you to review. Returns None when this fingerprint was already recorded."""
+        with self.db:
+            cur = self.db.execute(
+                "INSERT OR IGNORE INTO updates (watch_id, url, title, summary, entity_ids, fingerprint, found_at)"
+                " VALUES (?,?,?,?,?,?,?)",
+                (watch_id, url, title, summary, json.dumps(sorted(set(entity_ids))), fingerprint, _iso(found_at)))
+            return cur.lastrowid if cur.rowcount else None
+
+    def _update_dict(self, row: sqlite3.Row) -> dict:
+        d = dict(row)
+        ids = json.loads(d.pop("entity_ids"))
+        d["entities"] = [dict(r) for r in self.db.execute(
+            f"SELECT id, name, kind FROM entities WHERE id IN ({','.join('?' * len(ids))}) ORDER BY name", ids)] if ids else []
+        return d
+
+    def get_update(self, update_id: int) -> dict | None:
+        row = self.db.execute("SELECT * FROM updates WHERE id=?", (update_id,)).fetchone()
+        return self._update_dict(row) if row else None
+
+    def list_updates(self, status: str = "pending", limit: int = 200) -> list[dict]:
+        if status not in UPDATE_STATUSES:
+            raise ValueError(f"status must be one of {', '.join(UPDATE_STATUSES)}")
+        return [self._update_dict(r) for r in self.db.execute(
+            "SELECT u.*, w.label AS watch_label FROM updates u LEFT JOIN watches w ON w.id=u.watch_id"
+            " WHERE u.status=? ORDER BY u.found_at DESC, u.id DESC LIMIT ?", (status, limit))]
+
+    def set_update_status(self, update_id: int, status: str, capture_id: int | None = None) -> None:
+        if status not in UPDATE_STATUSES:
+            raise ValueError(f"status must be one of {', '.join(UPDATE_STATUSES)}")
+        with self.db:
+            self.db.execute("UPDATE updates SET status=?, capture_id=COALESCE(?, capture_id) WHERE id=?",
+                            (status, capture_id, update_id))
+
+    def entities_for_matching(self) -> list[dict]:
+        """People and organisations with their aliases, for matching watch results."""
+        aliases: dict[int, list[str]] = {}
+        for r in self.db.execute("SELECT entity_id, alias FROM aliases"):
+            aliases.setdefault(r["entity_id"], []).append(r["alias"])
+        return [{"id": r["id"], "name": r["name"], "kind": r["kind"], "aliases": aliases.get(r["id"], [])}
+                for r in self.db.execute("SELECT id, name, kind FROM entities WHERE kind IN ('person', 'org')")]

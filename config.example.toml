@@ -27,3 +27,31 @@ export_sensitive = false    # include flagged captures in the Obsidian export
 half_life_days = 180        # evidence loses half its weight after this long (0 = never decays)
 explicit_weight = 3.0       # a relation you declared ("works_at")
 co_mention_weight = 1.0     # two entities named in the same capture
+
+[agents]
+# MCP for AI agents (Hermes, Claude, Cursor...): POST http://<host>:<port>/mcp with the same bearer token,
+# or run `tieline mcp` as a stdio server. Agents go through the same redaction and sensitivity rules.
+mode = "write"              # "read": search, dossiers, paths, drafts only; "write": also log interactions,
+                            # review updates and add watches (everything they write is tagged with their name)
+include_sensitive = false   # show flagged sources to agents
+
+[watch]
+# Bounded watchlists: sources YOU add (RSS/Atom feeds, single pages, SEC EDGAR filings by CIK), checked on a
+# schedule. Findings that mention people on your map land in Updates; nothing enters the graph until you accept.
+# Never searches the web for people. Private, loopback and link-local addresses are refused.
+enabled = false             # off: no outbound requests at all
+tick_minutes = 15           # how often the scheduler looks for due watches
+min_interval_hours = 6      # fastest any one watch may be checked
+default_interval_hours = 24
+user_agent = ""             # sent on every fetch; SEC EDGAR requires one with a contact, e.g. "tieline (you@example.com)"
+max_bytes = 2000000         # per response
+timeout_seconds = 15
+respect_robots = true       # page watches obey robots.txt
+max_watches = 200
+
+[outreach]
+close_strength = 4.0        # tie strength at or above this uses your close_tone (casual by default)
+formal_relations = ["invested_in", "board_member_of", "board", "advises"]   # these always get your cold/formal tone
+
+[imports]
+max_attendees = 25          # calendar events with more attendees than this are skipped (all-hands, webinars)

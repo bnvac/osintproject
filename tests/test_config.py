@@ -145,3 +145,29 @@ def test_config_file_read_as_utf8(tmp_path):
     p = tmp_path / "c.toml"
     p.write_bytes('[paths]\nvault_dir = "/home/zoë/Vault"\n'.encode("utf-8"))
     assert str(load_config(path=p, env={}, cli={}).paths.vault_dir) == "/home/zoë/Vault"
+
+
+def test_new_sections_have_safe_defaults(tmp_path):
+    cfg = load_config(path=tmp_path / "missing.toml", env={}, cli={})
+    assert cfg.agents.mode == "write" and cfg.agents.include_sensitive is False
+    assert cfg.watch.enabled is False and cfg.watch.respect_robots is True
+    assert cfg.watch.min_interval_hours >= 1
+    assert cfg.outreach.close_strength > 0
+    assert "invested_in" in cfg.outreach.formal_relations
+    assert cfg.imports.max_attendees == 25
+
+
+def test_new_sections_are_validated(tmp_path):
+    p = write(tmp_path, '[agents]\nmode = "admin"\n[watch]\ntick_minutes = 0\nmax_bytes = -1\n[outreach]\nclose_strength = -2\n')
+    with pytest.raises(ConfigError) as e:
+        load_config(path=p, env={}, cli={})
+    msg = str(e.value)
+    for key in ("agents.mode", "watch.tick_minutes", "watch.max_bytes", "outreach.close_strength"):
+        assert key in msg
+
+
+def test_watch_settings_from_file_and_env(tmp_path):
+    p = write(tmp_path, '[watch]\nenabled = true\nuser_agent = "Tieline/0.2 me@example.com"\n')
+    cfg = load_config(path=p, env={"TIELINE_AGENTS_MODE": "read"}, cli={})
+    assert cfg.watch.enabled and cfg.watch.user_agent.startswith("Tieline")
+    assert cfg.agents.mode == "read"

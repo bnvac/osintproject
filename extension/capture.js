@@ -4,7 +4,7 @@ const standalone = new URLSearchParams(location.search).has("draft");
 const isFirefox = typeof globalThis.browser !== "undefined" && !!globalThis.browser.runtime?.getBrowserInfo;
 const MAX_UPLOAD = 14_000_000;
 const state = { url: "", title: "", kind: "selection", tabId: null, windowId: null,
-                entities: [], relations: [], images: [] };
+                entities: [], relations: [], proposed: [], images: [] };
 
 function setMsg(text, isError = false) {
   $("msg").textContent = text;
@@ -39,8 +39,10 @@ async function loadDraft() {
     $("tags").value = draft.tags || "";
     state.entities = draft.entities || [];
     state.relations = draft.relations || [];
+    state.scan = draft.scan || null;
     $("shot").closest("label").hidden = true;
     $("usepage").hidden = true;
+    $("scanpage").hidden = true;
     for (const im of draft.images || []) await addImage(im.data, im);
     if (draft.error) setMsg(draft.error, true);
     return;
@@ -90,13 +92,18 @@ function renderPhotos() {
 
 function renderEntities() {
   const box = $("entities");
-  box.replaceChildren(...state.entities.map((e, i) => el("div", { class: "ent" },
+  box.replaceChildren(...state.entities.flatMap((e, i) => [el("div", { class: "ent" },
     el("input", { type: "checkbox", checked: e.on, onchange: (ev) => { e.on = ev.target.checked; renderRelationPickers(); } }),
-    el("input", { class: "name", value: e.name, onchange: (ev) => { e.name = ev.target.value.trim(); renderRelationPickers(); } }),
+    el("input", { class: "name", value: e.name, onchange: (ev) => {
+      const old = e.name; e.name = ev.target.value.trim();
+      for (const p of state.proposed) { if (p.src === old) p.src = e.name; if (p.dst === old) p.dst = e.name; }
+      renderRelationPickers();
+    } }),
+    e.source ? el("span", { class: "src", title: "Published by the page itself as structured data" }, e.source) : null,
     el("select", { onchange: (ev) => { e.kind = ev.target.value; } },
       ...["person", "org", "place", "topic"].map((k) => el("option", { selected: k === e.kind }, k))),
     el("button", { type: "button", class: "small", onclick: () => { state.entities.splice(i, 1); renderEntities(); } }, "×"),
-  )));
+  ), e.hint ? el("div", { class: "hint muted" }, e.hint) : null].filter(Boolean)));
   if (!state.entities.length) box.append(el("div", { class: "muted" }, "No names found. Add one below."));
   renderRelationPickers();
 }
@@ -110,7 +117,71 @@ function renderRelationPickers() {
   $("relations").replaceChildren(...state.relations.map((r, i) => el("div", { class: "rel" },
     `${r.src} → ${r.type} → ${r.dst} `,
     el("button", { type: "button", class: "small", onclick: () => { state.relations.splice(i, 1); renderRelationPickers(); } }, "×"))));
+  renderProposed();
   renderPhotos();
+}
+
+// Connections the page's structured data implies (person works for org). Kept apart from
+// state.relations so ticking and unticking names never silently drops them.
+function renderProposed() {
+  const names = new Set(chosen().map((e) => e.name));
+  $("proposed").replaceChildren(...state.proposed.map((p) => {
+    const ready = names.has(p.src) && names.has(p.dst);
+    const box = el("input", { type: "checkbox", checked: p.on && ready, onchange: (ev) => { p.on = ev.target.checked; } });
+    box.disabled = !ready;
+    return el("label", { class: "inline rel proposed", title: ready ? "" : "Tick both names above to include this" },
+      box, `${p.src} → ${p.type} → ${p.dst} `, el("span", { class: "src" }, "from page data"));
+  }));
+}
+
+function acceptedProposals() {
+  const names = new Set(chosen().map((e) => e.name));
+  return state.proposed.filter((p) => p.on && names.has(p.src) && names.has(p.dst))
+    .filter((p) => !state.relations.some((r) => r.src === p.src && r.dst === p.dst && r.type === p.type))
+    .map(({ src, dst, type }) => ({ src, dst, type }));
+}
+
+// Ask the server what the scanned page says. Structured items arrive unticked: the user decides.
+async function scanPage(structured) {
+  const text = [state.title, $("text").value].join("\n");
+  const r = await api("/api/scan", { method: "POST", body: { text, structured } });
+  const have = new Set(state.entities.map((e) => e.name.toLowerCase()));
+  const add = (ent) => {
+    if (have.has(ent.name.toLowerCase())) {
+      const cur = state.entities.find((e) => e.name.toLowerCase() === ent.name.toLowerCase());
+      if (ent.source && !cur.source) Object.assign(cur, { source: ent.source, hint: ent.hint || cur.hint });
+      return;
+    }
+    have.add(ent.name.toLowerCase());
+    state.entities.push({ on: false, ...ent });
+  };
+  for (const s of r.structured) {
+    const bits = [s.role, s.org].filter(Boolean).join(" at ");
+    add({ name: s.name, kind: s.kind, source: "from page data",
+          hint: [bits, s.known_id ? "already on your map" : ""].filter(Boolean).join(" · ") });
+    if (s.org) {
+      add({ name: s.org, kind: "org", source: "from page data" });
+      if (!state.proposed.some((p) => p.src === s.name && p.dst === s.org))
+        state.proposed.push({ src: s.name, dst: s.org, type: "works_at", on: true });
+    }
+  }
+  for (const s of r.suggestions) add({ name: s.name, kind: s.kind, hint: s.known_id ? "already on your map" : "" });
+  const known = $("known");
+  known.hidden = !r.known.length;
+  known.replaceChildren(r.known.length ? `Already on your map: ${r.known.map((k) => k.name).join(", ")}` : "");
+  showSensitive(r.sensitive);
+  renderEntities();
+  return r;
+}
+
+function showSensitive(list) {
+  if (list.length) {
+    $("warn").hidden = false;
+    $("warn").textContent = `Heads up: this touches sensitive categories (${list.join(", ")}). ` +
+      "Only save it if you have a legitimate reason; it will be flagged and kept out of vault exports.";
+  } else {
+    $("warn").hidden = true;
+  }
 }
 
 async function scan() {
@@ -120,13 +191,7 @@ async function scan() {
     const known = new Set(state.entities.map((e) => e.name.toLowerCase()));
     for (const s of r.entities) if (!known.has(s.name.toLowerCase())) state.entities.push({ ...s, on: false });
     renderEntities();
-    if (r.sensitive.length) {
-      $("warn").hidden = false;
-      $("warn").textContent = `Heads up: this touches sensitive categories (${r.sensitive.join(", ")}). ` +
-        "Only save it if you have a legitimate reason; it will be flagged and kept out of vault exports.";
-    } else {
-      $("warn").hidden = true;
-    }
+    showSensitive(r.sensitive);
   } catch (e) {
     setMsg(e.message, true);
   }
@@ -139,6 +204,21 @@ $("usepage").addEventListener("click", async () => {
     $("text").value = res?.result || "";
     state.kind = "page"; renderSource(); scan();
   } catch (e) { setMsg("Cannot read this page: " + e.message, true); }
+});
+$("scanpage").addEventListener("click", async () => {
+  $("scanpage").disabled = true;
+  setMsg("Scanning page…");
+  try {
+    const [res] = await ext.scripting.executeScript({ target: { tabId: state.tabId }, files: ["scan.js"] });
+    const found = res?.result || { structured: [], text: "" };
+    if (!$("text").value.trim()) { $("text").value = found.text; state.kind = "page"; renderSource(); }
+    const r = await scanPage(found.structured);
+    setMsg(`Found ${r.structured.length} in page data, ${r.suggestions.length} in text. Tick who to keep.`);
+  } catch (e) {
+    setMsg("Cannot scan this page: " + e.message, true);
+  } finally {
+    $("scanpage").disabled = false;
+  }
 });
 $("addphotos").addEventListener("click", () => (isFirefox && !standalone ? popOut() : $("file").click()));
 $("file").addEventListener("change", async (ev) => { await addFiles([...ev.target.files]); ev.target.value = ""; });
@@ -184,7 +264,7 @@ $("save").addEventListener("click", async () => {
       url: state.url, title: state.title, kind: state.kind, text: $("text").value, note: $("note").value,
       tags: $("tags").value.split(",").map((t) => t.trim()).filter(Boolean),
       entities: chosen().map(({ name, kind }) => ({ name, kind })),
-      relations: state.relations,
+      relations: [...state.relations, ...acceptedProposals()],
       images,
     };
     const r = await api("/api/captures", { method: "POST", body });
@@ -205,5 +285,12 @@ $("save").addEventListener("click", async () => {
   }
   renderSource();
   renderEntities();
-  await scan();
+  if (state.scan) {
+    try {
+      const r = await scanPage(state.scan);
+      setMsg(`Found ${r.structured.length} in page data, ${r.suggestions.length} in text. Tick who to keep.`);
+    } catch (e) { setMsg(e.message, true); }
+  } else {
+    await scan();
+  }
 })();

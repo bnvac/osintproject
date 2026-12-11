@@ -43,3 +43,27 @@
   vCard, ICS, mail metadata; then schema.org JSON-LD at capture; then user-triggered SEC EDGAR lookups).
   None built yet. Touch devices can tap nodes but not drag them.
 <!-- MEMORY_UPDATE_END -->
+
+<!-- MEMORY_UPDATE_START -->
+### Update: 2026-12-11 (agents, watchlists, voice, imports)
+* **Decisions/Changes**: Repositioned as social intelligence for a user and their agents. Schema v2: `settings`
+  (self, voice), `watches`, `updates`, `entities.tone`, `captures.import_key` (unique; dedupes imports). New
+  `service.py` holds every operation so HTTP and MCP share one code path and one set of guardrails. MCP
+  (2024-11-05 to 2025-11-25) at `/mcp` with the API token, Origin check and sessions; `tieline mcp` is a
+  stdio bridge. `agents.mode = "read"` hides write tools; agent writes are captures tagged `agent`/<name>;
+  sensitive sources hidden from agents by default. Bots were scoped down on purpose to bounded watchlists
+  (rss/page/edgar the user adds, off by default, SSRF guard on every hop, robots.txt, 1 s per host, size cap,
+  min interval); findings need accept to enter the graph. Outreach: tone = per-person pin > close tie (casual)
+  > formal relation > direct tie (warm) > cold (formal); each tone has its own default ask that a goal
+  replaces, so drafts carry one ask. Style inferred from pasted samples. Drafts are never sent. Imports:
+  LinkedIn CSV, vCard, ICS (past only, attendee cap), mbox headers (CLI only). Extension "Scan page" reads
+  schema.org JSON-LD + microdata; results unticked, employer becomes a proposed works_at kept separate
+  from user relations. Fixed: server_close crashed when bind failed (masked "address in use"); search box
+  re-rendered the panel on blur and wiped typed input.
+* **Known Bugs/Gaps**: Not run against a real Hermes or Claude client (stdio bridge and HTTP transport
+  verified with our own JSON-RPC tests). Watch fetches verified only with stubbed fetchers and SSRF unit
+  tests; no live RSS/EDGAR request made here. Google News RSS suggestions depend on an undocumented feed.
+  Voices saved before default asks existed keep their old template text. Firefox scan path not run live.
+  Name matching for watches is exact full-name (misses nicknames, catches namesakes; review step covers it).
+  mbox import is CLI-only (browser upload of multi-GB files is impractical).
+<!-- MEMORY_UPDATE_END -->

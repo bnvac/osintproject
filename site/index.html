@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tieline</title>
 <meta name="claude:search" content="Landing page for Tieline, a beta social intelligence tool that turns what you read about people into a sourced map of your professional network. Visitors play with a live demo network: drag nodes, pick a person to see the warmest introduction route, and log a new contact to watch the map change. Minimal black and white design with one red accent, like an intelligence briefing.">
-<meta name="description" content="Tieline is social intelligence for one: a private, sourced map of who you know and the warmest way to reach anyone. Public beta.">
+<meta name="description" content="Tieline is social intelligence for you and your AI agents: a private, sourced map of who you know, the warmest way to reach anyone, and outreach drafted in your own voice. Public beta.">
 <style>
 :root{--bg:#fff;--ink:#0b0b0c;--mute:#5d6066;--line:#e3e3e1;--soft:#f6f6f5;--red:#d1271b;
   --sans:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
@@ -102,12 +102,18 @@ select:hover,input:hover{border-color:var(--mute)}
 .beta{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(32px,5vw,72px)}
 .beta ul{margin:0;padding-left:1.1em;display:grid;gap:10px;color:var(--mute)}
 .close .in{display:flex;justify-content:space-between;align-items:end;gap:24px;flex-wrap:wrap}
+.tones{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);margin-top:clamp(28px,4vw,48px)}
+.tones figure{margin:0;background:var(--soft);padding:18px;display:grid;gap:10px;align-content:start}
+.tones figcaption{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:var(--mute)}
+.tones figcaption b{color:var(--ink);font-weight:600}
+.tones pre{margin:0;font:14px/1.55 var(--mono);white-space:pre-wrap;color:var(--ink)}
+.agentcfg{font:13px/1.5 var(--mono);background:var(--soft);border:1px solid var(--line);padding:12px 14px;margin:14px 0 0;overflow-x:auto}
 footer{border-top:1px solid var(--line);padding:28px max(5vw,16px) 40px;color:var(--mute);font-size:14px}
 footer .in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 
 @media(max-width:900px){
   .hero .in,.split,.beta{grid-template-columns:minmax(0,1fr)}
-  .three,.list,.rules{grid-template-columns:minmax(0,1fr)}
+  .three,.list,.rules,.tones{grid-template-columns:minmax(0,1fr)}
 }
 @media(max-width:640px){.top nav a:not(.btn){display:none}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
@@ -119,6 +125,7 @@ footer .in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
   <a class="logo" href="#top" aria-label="Tieline home"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M4 17 11 5l7 12" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="4" cy="17" r="3" fill="currentColor"/><circle cx="11" cy="5" r="3" fill="var(--red)"/><circle cx="18" cy="17" r="3" fill="currentColor"/></svg>Tieline <span class="tag">Beta</span></a>
   <nav aria-label="Main">
     <a href="#method">Method</a>
+    <a href="#agents">Agents</a>
     <a href="#rules">Rules</a>
     <a href="https://github.com/bnvac/osintproject">GitHub</a>
     <a class="btn go" href="#start">Get the beta</a>
@@ -129,7 +136,7 @@ footer .in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 <section class="band hero"><div class="in">
   <div class="copy">
     <h1>Run your own intelligence desk.</h1>
-    <p class="lede">Tieline is social intelligence for one. Clip what you read about the people in your working life, and it builds a sourced map of who knows whom, how strong each tie is, and the warmest way to reach anyone.</p>
+    <p class="lede">Tieline is social intelligence for you and the agents that act for you. Clip, scan and import what you know about the people in your working life, and it builds a sourced map of who knows whom, how strong each tie is, and the warmest way to reach anyone.</p>
     <div class="cta"><a class="btn go" href="#start">Get the beta</a><a class="btn" href="#method">See the method</a></div>
     <p class="note">Public beta · runs on your own machine · macOS, Windows, Linux</p>
   </div>
@@ -159,9 +166,37 @@ footer .in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 <section class="band" id="method"><div class="in">
   <div class="head"><h2>Tradecraft, pointed at your own network.</h2><p class="lede">The analyst's discipline of collect, corroborate, assess, without the surveillance. You only work with what you chose to read.</p></div>
   <div class="three">
-    <div><h3>Collect</h3><p>Right-click a name, a page or a photo on any site. The source URL and time are attached to everything you clip.</p></div>
+    <div><h3>Collect</h3><p>Right-click a name, a page or a photo, scan a team page's people data, or import your LinkedIn, contacts and calendar. Every fact keeps its source and time.</p></div>
     <div><h3>Corroborate</h3><p>Tieline proposes the people and organizations in the clip. You confirm each one and say how they connect. Nothing is guessed for you.</p></div>
     <div><h3>Assess</h3><p>Ties are scored by evidence and fade as it ages. Ask for the warmest route to anyone and see every source behind it.</p></div>
+  </div>
+</div></section>
+
+<section class="band" id="agents"><div class="in">
+  <div class="head"><h2>Your agents work the desk too.</h2><p class="lede">Personal agents like Hermes and Claude act for you, but they don't know who you know. Tieline gives them the map, under the same rules you work by.</p></div>
+  <div class="three">
+    <div><h3>Briefed over MCP</h3><p>Agents search the map, pull a sourced dossier, find the warmest intro and log who you met. Sensitive sources stay hidden, and every write is tagged with the agent's name.</p>
+      <pre class="agentcfg">mcp_servers:
+  tieline:
+    command: tieline
+    args: ["mcp"]</pre></div>
+    <div><h3>Updates, not surveillance</h3><p>Point watches at the feeds, pages and SEC filings you care about. When one mentions someone on your map, it lands in Updates. Nothing joins the graph until you accept it.</p></div>
+    <div><h3>Drafts in your voice</h3><p>Paste a few messages you've sent. Tieline learns how you write and picks the tone from the relationship: formal for a cold intro, warm for a contact, lowercase texting for a close friend. It drafts; you send.</p></div>
+  </div>
+  <div class="tones" aria-label="One goal, three relationships">
+    <figure><figcaption><b>Formal</b><span>no tie yet</span></figcaption><pre>Dear Theo,
+
+We're both connected to Maya Chen. I'm Alex Morgan. Would you have 20 minutes in the next couple of weeks?
+
+Best regards,
+Alex Morgan</pre></figure>
+    <figure><figcaption><b>Warm</b><span>met twice</span></figcaption><pre>Hi Lucas,
+
+I came across "Kestrel opens Boston lab" and thought of you. Up for a quick call next week?
+
+Thanks,
+Alex</pre></figure>
+    <figure><figcaption><b>Casual</b><span>close tie</span></figcaption><pre>hey maya! saw the northwind news, huge. free for a quick call this week?</pre></figure>
   </div>
 </div></section>
 
@@ -187,6 +222,8 @@ footer .in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
       <div><h3>Tie scoring</h3><p>Declared links outweigh co-mentions. Old evidence decays on a 180-day half-life.</p></div>
       <div><h3>Route finding</h3><p>The strongest chain of introductions between you and anyone on the map.</p></div>
       <div><h3>Photos</h3><p>Headshots, business cards, screenshots. GPS and camera data are stripped on arrival.</p></div>
+      <div><h3>Imports</h3><p>LinkedIn connections, contacts, calendar meetings and email headers become dated, sourced ties to you.</p></div>
+      <div><h3>Agent access</h3><p>An MCP server for Hermes, Claude and other agents, with a read-only mode.</p></div>
       <div><h3>Obsidian export</h3><p>One linked note per entity, so your vault's graph view becomes the map.</p></div>
       <div><h3>Local and private</h3><p>A small server and a SQLite file on your machine. No account, no cloud, no telemetry.</p></div>
     </div>
@@ -198,7 +235,7 @@ footer .in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
     <div class="head"><h2>Running in two minutes.</h2><p class="lede">Needs Python 3.11 or newer and Chrome, Edge, Brave or Firefox.</p></div>
     <ol class="steps">
       <li><b>Install and start</b><span>Commands for your system are alongside.</span></li>
-      <li><b>Open the desk</b><span>Visit 127.0.0.1:8765, paste the token, and load the sample network to look around.</span></li>
+      <li><b>Open the desk</b><span>Visit 127.0.0.1:8765, paste the token, say who you are, paste a few messages so drafts sound like you, and import your contacts.</span></li>
       <li><b>Add the extension</b><span>Load the repo's <code>extension</code> folder unpacked: chrome://extensions in Chrome, about:debugging in Firefox.</span></li>
       <li><b>Clip your first person</b><span>Select a name on any page, right-click, Capture selection to Tieline.</span></li>
     </ol>
@@ -212,7 +249,8 @@ footer .in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 <section class="band" id="rules"><div class="in">
   <div class="head"><h2>Rules of engagement.</h2><p class="lede">Built into the product, not settings you have to find. This is a desk for people you actually deal with, not a tool for watching strangers.</p></div>
   <ul class="rules">
-    <li>Collects only what you click. No crawlers, no background scraping.</li>
+    <li>Collects what you click, scan or import. Watches check only sources you add, are off until you turn them on, and need your approval.</li>
+    <li>No crawlers, no people-search. Agents get no way to send anything on your behalf.</li>
     <li>No face recognition, people-search brokers or breach data.</li>
     <li>ID and card numbers are redacted before anything is stored.</li>
     <li>Health, religion, politics and similar details are flagged and kept out of exports, or blocked outright.</li>

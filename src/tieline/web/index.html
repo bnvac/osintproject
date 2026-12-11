@@ -42,6 +42,9 @@
   .link { color: var(--person); cursor: pointer; text-decoration: underline; }
   .row { display: flex; gap: 6px; margin-top: 8px; }
   .row input { flex: 1; min-width: 0; }
+  .row select { min-width: 0; flex: 1 1 0; }
+  .row input[type=checkbox] { flex: 0 0 auto; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
   img.shot { max-width: 100%; border: 1px solid var(--line); border-radius: 4px; margin-top: 6px; }
   #status { position: absolute; bottom: 10px; left: 12px; color: var(--muted); font-size: 12px; }
   .beta { font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #0f1115;
@@ -66,6 +69,28 @@
   .cta { display: flex; gap: 8px; flex-wrap: wrap; }
   button.primary { background: linear-gradient(180deg, #7bb2ff, #4f8ff7); color: #071021; border: 0; font-weight: 600; }
   .error { color: #ff9b9b; }
+  .tabs { display: flex; gap: 4px; margin: 10px 0 4px; border-bottom: 1px solid var(--line); }
+  .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 6px 8px; color: var(--muted); }
+  .tabs button.on { color: var(--text); border-bottom-color: var(--person); }
+  .count { font-size: 11px; background: var(--hl); color: #fff; border-radius: 8px; padding: 0 5px; margin-left: 3px; }
+  textarea { font: inherit; color: var(--text); background: #0b0d11; border: 1px solid var(--line); border-radius: 6px;
+    padding: 6px 8px; width: 100%; resize: vertical; }
+  .card textarea, .card input { width: 100%; }
+  .card .row input { width: auto; }
+  .card { max-height: 92vh; overflow-y: auto; }
+  .progress { display: flex; gap: 6px; margin-bottom: 14px; }
+  .progress span { flex: 1; height: 3px; border-radius: 2px; background: var(--line); }
+  .progress span.on { background: var(--person); }
+  .pill { display: inline-block; font-size: 11px; border: 1px solid var(--line); border-radius: 10px; padding: 1px 7px; margin: 2px 4px 2px 0; color: var(--muted); }
+  .pill.yes { border-color: var(--place); color: var(--place); }
+  .draft { white-space: pre-wrap; background: #0b0d11; border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin-top: 6px; }
+  .tone-ed { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-top: 8px; }
+  .tone-ed label { display: inline-flex; gap: 4px; align-items: center; margin-right: 10px; font-size: 12px; color: var(--muted); }
+  .tone-ed label input { width: auto; }
+  .small { font-size: 12px; }
+  pre.snip { background: #0b0d11; border: 1px solid var(--line); border-radius: 6px; padding: 8px; overflow-x: auto; font-size: 12px; margin: 6px 0; }
+  .notice { border: 1px solid #6b5a2a; background: #2a2410; border-radius: 6px; padding: 8px; color: #f2d28b; margin: 8px 0; }
+  details summary { cursor: pointer; color: var(--muted); margin-top: 10px; }
   @media (max-width: 800px) { #app { grid-template-columns: 1fr; grid-template-rows: 60% 40%; } }
 </style>
 </head>
@@ -78,6 +103,7 @@
       <div class="legend" id="legend"></div>
       <button id="refresh" title="Reload graph">Refresh</button>
       <button id="export" title="Write Obsidian vault">Export vault</button>
+      <button id="setupbtn" title="Who you are, your voice, imports">You &amp; voice</button>
       <button id="clearsample" class="chip" hidden title="Remove the fictional sample network">Clear sample data ×</button>
     </div>
     <div id="onboard" hidden>
@@ -92,9 +118,10 @@
               <div id="tokenmsg" class="error"></div></div></li>
           </ol>
         </div>
+        <div id="ob-setup" hidden></div>
         <div id="ob-empty" hidden>
           <h1>Your graph is empty <span class="beta">Beta</span></h1>
-          <p>Two minutes to your first connection:</p>
+          <p>Two minutes to your first connection. Imports from <b>You &amp; voice</b> fill it fastest, or capture as you browse:</p>
           <ol class="steps">
             <li><div>Load the browser extension: <code class="cmd">chrome://extensions</code> → Developer mode →
               Load unpacked → the <code class="cmd">extension/</code> folder (Firefox: <code class="cmd">about:debugging</code>).</div></li>
@@ -103,7 +130,8 @@
               Right-click a photo for <b>Capture image</b>.</div></li>
           </ol>
           <div class="cta">
-            <button id="trysample" class="primary">Try it with sample data</button>
+            <button id="obsetup" class="primary">Import contacts &amp; set your voice</button>
+            <button id="trysample">Try it with sample data</button>
             <button id="dismiss">I'll capture my own</button>
           </div>
           <p style="margin:14px 0 0;font-size:12px">Sample data is fictional and removable in one click.</p>
@@ -114,12 +142,23 @@
   </div>
   <aside id="panel">
     <h2>Tieline <span class="beta">Beta</span></h2>
-    <p class="muted">Click a node to see who it is, how you're connected, and where every fact came from.</p>
-    <h3>Warm-intro path</h3>
-    <div class="row"><input id="from" placeholder="From" list="names"><input id="to" placeholder="To" list="names"></div>
-    <div class="row"><button id="findpath">Find strongest path</button><button id="clearpath">Clear</button></div>
-    <div id="pathout" class="muted" style="margin-top:8px"></div>
-    <div id="detail"></div>
+    <nav class="tabs" id="tabs">
+      <button data-tab="map" class="on">Map</button>
+      <button data-tab="updates">Updates<span id="updcount" class="count" hidden></span></button>
+      <button data-tab="watches">Watches</button>
+      <button data-tab="agents">Agents</button>
+    </nav>
+    <section id="tab-map">
+      <p class="muted">Click a node to see who it is, how you're connected, and where every fact came from.</p>
+      <h3>Warm-intro path</h3>
+      <div class="row"><input id="from" placeholder="From (blank = you)" list="names"><input id="to" placeholder="To" list="names"></div>
+      <div class="row"><button id="findpath">Find strongest path</button><button id="clearpath">Clear</button></div>
+      <div id="pathout" class="muted" style="margin-top:8px"></div>
+      <div id="detail"></div>
+    </section>
+    <section id="tab-updates" hidden></section>
+    <section id="tab-watches" hidden></section>
+    <section id="tab-agents" hidden></section>
   </aside>
 </div>
 <datalist id="names"></datalist>
@@ -158,7 +197,9 @@ async function api(path, opts = {}) {
 function showOnboard(which) {
   $("onboard").hidden = !which;
   $("ob-token").hidden = which !== "token";
+  $("ob-setup").hidden = which !== "setup";
   $("ob-empty").hidden = which !== "empty";
+  if (which === "setup") renderSetup();
   if (which === "token") setTimeout(() => $("tokeninput").focus(), 0);
 }
 $("tokensave").addEventListener("click", async () => {
@@ -276,7 +317,10 @@ async function load() {
   const dl = $("names"); dl.replaceChildren(...nodes.map((n) => el("option", { value: n.name })));
   alpha = 1;
   status(`${nodes.length} entities · ${edges.length} connections`);
-  showOnboard(nodes.length || onboardDismissed ? null : "empty");
+  if (me === undefined) me = (await api("/api/me")).me;
+  if (!me && !setupSkipped()) { if ($("ob-setup").hidden) showOnboard("setup"); }
+  else if ($("ob-setup").hidden) showOnboard(nodes.length || onboardDismissed ? null : "empty");
+  refreshUpdateCount();
   api("/api/sample").then((r) => { $("clearsample").hidden = !r.loaded; }).catch(() => {});
   if (selected && !byId.has(selected)) { selected = null; $("detail").replaceChildren(); }
 }
@@ -350,14 +394,19 @@ function draw() {
       ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
       ctx.strokeStyle = css(KINDS[n.kind] || "--muted"); ctx.lineWidth = 2 / view.k; ctx.stroke();
     }
+    if (n.is_you) {
+      ctx.beginPath(); ctx.arc(n.x, n.y, r + 4 / view.k, 0, Math.PI * 2);
+      ctx.strokeStyle = css("--text"); ctx.setLineDash([3 / view.k, 3 / view.k]); ctx.lineWidth = 1.5 / view.k; ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+    }
     if (n.id === selected || pathSet.has(n.id)) {
       ctx.strokeStyle = n.id === selected ? "#fff" : css("--hl"); ctx.lineWidth = 2.5 / view.k; ctx.stroke();
     }
-    if (view.k > 0.6 || n.degree > 3 || n.id === selected || pathSet.has(n.id)) {
+    if (view.k > 0.6 || n.degree > 3 || n.is_you || n.id === selected || pathSet.has(n.id)) {
       ctx.fillStyle = css("--text");
       ctx.font = `${12 / Math.max(view.k, 0.6)}px system-ui`;
       ctx.textAlign = "center";
-      ctx.fillText(n.name, n.x, n.y + r + 12 / Math.max(view.k, 0.6));
+      ctx.fillText(n.is_you ? n.name + " (you)" : n.name, n.x, n.y + r + 12 / Math.max(view.k, 0.6));
     }
   }
   ctx.globalAlpha = 1;
@@ -411,7 +460,8 @@ function byName(name) {
   return nodes.find((n) => n.name.toLowerCase() === q) || nodes.find((n) => n.name.toLowerCase().includes(q));
 }
 
-$("search").addEventListener("change", (ev) => { const n = byName(ev.target.value); if (n) { centerOn(n); select(n.id); } });
+// change also fires on blur; re-selecting would rebuild the panel and wipe whatever you are typing there.
+$("search").addEventListener("change", (ev) => { const n = byName(ev.target.value); if (n) { centerOn(n); if (n.id !== selected) select(n.id); } });
 
 for (const kind of Object.keys(KINDS)) {
   const cb = el("input", { type: "checkbox", checked: "" });
@@ -427,12 +477,14 @@ $("export").addEventListener("click", async () => {
 $("findpath").addEventListener("click", async () => {
   const out = $("pathout");
   try {
-    const q = new URLSearchParams({ from: $("from").value, to: $("to").value });
-    const r = await api("/api/path?" + q);
-    if (!r.path) { out.textContent = "No connection found."; pathSet.clear(); pathEdges.clear(); return; }
+    const q = new URLSearchParams({ to: $("to").value });
+    if ($("from").value.trim()) q.set("from", $("from").value);
+    const r = await api("/api/intro?" + q);
+    if (!r.path) { out.textContent = r.assessment; pathSet.clear(); pathEdges.clear(); return; }
     pathSet = new Set(r.path.map((n) => n.id));
     pathEdges = new Set(r.path.slice(1).map((n, i) => r.path[i].id + ":" + n.id));
-    out.replaceChildren(...r.path.flatMap((n, i) => [i ? " → " : "", el("span", { class: "link", onclick: () => select(n.id) }, n.name)]));
+    out.replaceChildren(el("div", {}, ...r.path.flatMap((n, i) => [i ? " → " : "", el("span", { class: "link", onclick: () => select(n.id) }, n.name)])),
+      el("div", { class: "small" }, r.assessment));
   } catch (e) { out.textContent = e.message; }
 });
 $("clearpath").addEventListener("click", () => { pathSet.clear(); pathEdges.clear(); $("pathout").textContent = ""; });
@@ -496,6 +548,9 @@ async function select(id) {
     kids.push(item);
   }
 
+  if (d.kind === "person" && !byId.get(id)?.is_you) kids.push(...outreachSection(d));
+  if (d.kind === "person" || d.kind === "org") kids.push(...watchSection(d));
+
   kids.push(el("h3", {}, "Manage"));
   kids.push(el("button", { class: "danger", onclick: async () => {
     if (!confirm(`Forget ${d.name}? This deletes them, their connections, and captures only about them.`)) return;
@@ -503,6 +558,311 @@ async function select(id) {
     selected = null; box.replaceChildren(); await load();
   } }, "Forget this entity"));
   box.replaceChildren(...kids);
+}
+
+
+// ---- you, voice, imports (onboarding) ---------------------------------------
+let me;                     // undefined until fetched; null when not set
+let setupStep = 0, voiceDraft = null, detectedStyle = null;
+const setupSkipped = () => localStorage.getItem("tieline-setup-skipped") === "1";
+const STYLE_LABELS = { lowercase: "all lowercase", contractions: "contractions (I'm, don't)",
+  drop_sign_off: "no sign-off", drop_final_period: "no final period", max_exclaim: "max !" };
+const TONE_HELP = { formal: "Formal: investors, boards, cold intros", warm: "Warm: people you know",
+  casual: "Casual: texts to close ties, lowercase like a normal person" };
+const PLACEHOLDERS = "{first_name} {name} {org} {hook_line} {mutual_line} {ask} {my_name} {my_first}";
+
+$("setupbtn").addEventListener("click", () => { setupStep = me ? 1 : 0; showOnboard("setup"); });
+$("obsetup").addEventListener("click", () => { setupStep = me ? 1 : 0; showOnboard("setup"); });
+
+function finishSetup(skipped) {
+  if (skipped) localStorage.setItem("tieline-setup-skipped", "1");
+  $("ob-setup").hidden = true;
+  showOnboard(nodes.length || onboardDismissed ? null : "empty");
+}
+
+function renderSetup() {
+  const box = $("ob-setup");
+  const bar = el("div", { class: "progress" }, ...[0, 1, 2].map((i) => el("span", { class: i <= setupStep ? "on" : "" })));
+  const steps = [setupYou, setupVoice, setupImport];
+  box.replaceChildren(bar, el("div", { id: "setup-body" }, el("p", { class: "muted" }, "loading…")));
+  steps[setupStep]().then((nodesOut) => $("setup-body").replaceChildren(...nodesOut))
+    .catch((e) => $("setup-body").replaceChildren(el("p", { class: "error" }, e.message)));
+}
+function nav(back, nextLabel, onNext) {
+  const msg = el("span", { class: "error small", style: "flex:1;align-self:center" });
+  const next = el("button", { class: "primary", onclick: async () => {
+    next.disabled = true; msg.textContent = "";
+    try { await onNext(); } catch (e) { msg.textContent = e.message; } finally { next.disabled = false; }
+  } }, nextLabel);
+  return el("div", { class: "row", style: "margin-top:16px" },
+    back ? el("button", { onclick: () => { setupStep--; renderSetup(); } }, "Back") : null, msg,
+    el("button", { onclick: () => finishSetup(!me) }, me ? "Close" : "Skip for now"), next);
+}
+
+async function setupYou() {
+  const name = el("input", { placeholder: "Your full name", value: me?.name || "", autocomplete: "name" });
+  const emails = el("input", { placeholder: "you@work.com, you@home.com", value: (me?.emails || []).join(", ") });
+  return [
+    el("h1", {}, "Who are you?"),
+    el("p", {}, "You are the centre of the map. Imports link people to you, warm-intro paths start from you, and drafts sign off as you."),
+    el("label", { class: "muted small" }, "Name"), name,
+    el("label", { class: "muted small", style: "display:block;margin-top:10px" }, "Your email addresses (so imports know which side is you)"), emails,
+    nav(false, "Next", async () => {
+      const list = emails.value.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
+      me = (await api("/api/me", { method: "POST", body: JSON.stringify({ name: name.value.trim(), emails: list }) })).me;
+      setupStep = 1; renderSetup(); load().catch(() => {});
+    }),
+  ];
+}
+
+async function setupVoice() {
+  voiceDraft = voiceDraft || await api("/api/voice");
+  const samples = [0, 1, 2].map((i) => el("textarea", { rows: 2, placeholder: i ? "another one (optional)" : "paste a text or email you actually sent" }));
+  voiceDraft.samples.forEach((t, i) => { if (samples[i]) samples[i].value = t; });
+  const found = el("div", { class: "small" });
+  const everyday = el("select", {}, ...Object.keys(voiceDraft.tones).map((t) => el("option", { value: t }, TONE_HELP[t] || t)));
+  everyday.value = voiceDraft.default_tone;
+  const editors = el("div");
+  const preview = el("div");
+  const goal = el("input", { placeholder: "What you want (goes in {ask})", value: "want to grab coffee next week?" });
+
+  const showStyle = () => found.replaceChildren(...(detectedStyle ? [el("span", { class: "muted" }, "You write with: "),
+    ...Object.entries(detectedStyle).filter(([k, v]) => v && k !== "max_exclaim").map(([k]) => el("span", { class: "pill yes" }, STYLE_LABELS[k])),
+    el("span", { class: "pill" }, `${detectedStyle.max_exclaim} ! max`),
+    el("span", { class: "muted" }, ` · applied to your everyday tone (${everyday.value})`)] : []));
+  const renderEditors = () => editors.replaceChildren(...Object.entries(voiceDraft.tones).map(([name, t]) => {
+    const subj = el("input", { value: t.subject, placeholder: "subject (blank for texts)" });
+    const body = el("textarea", { rows: 5 }); body.value = t.body;
+    const ask = el("input", { value: t.ask || "", placeholder: "default ask, used when you don't give a goal" });
+    ask.addEventListener("input", () => { t.ask = ask.value; });
+    subj.addEventListener("input", () => { t.subject = subj.value; });
+    body.addEventListener("input", () => { t.body = body.value; });
+    const flags = Object.keys(STYLE_LABELS).filter((k) => k !== "max_exclaim").map((k) => {
+      const cb = el("input", { type: "checkbox" }); cb.checked = !!t.style[k];
+      cb.addEventListener("change", () => { if (cb.checked) t.style[k] = true; else delete t.style[k]; });
+      return el("label", {}, cb, STYLE_LABELS[k]);
+    });
+    return el("div", { class: "tone-ed" }, el("b", {}, name), el("div", { class: "muted small" }, TONE_HELP[name] || ""), subj,
+      el("div", { style: "height:6px" }), body, ask, el("div", {}, ...flags));
+  }));
+  const readSamples = () => samples.map((t) => t.value.trim()).filter(Boolean);
+  const doPreview = async () => {
+    voiceDraft.samples = readSamples(); voiceDraft.default_tone = everyday.value;
+    const r = await api("/api/voice/preview", { method: "POST", body: JSON.stringify({ voice: voiceDraft, goal: goal.value }) });
+    preview.replaceChildren(el("div", { class: "muted small", style: "margin-top:8px" }, `Preview to a made-up contact, ${r.sample.name} at ${r.sample.org}:`),
+      ...Object.entries(r.previews).map(([t, p]) => el("div", {}, el("span", { class: "pill" }, t + (t === everyday.value ? " · everyday" : "")),
+        el("div", { class: "draft" }, (p.subject ? "Subject: " + p.subject + "\n\n" : "") + p.body))));
+  };
+  const detect = el("button", { onclick: async () => {
+    const texts = readSamples();
+    if (!texts.length) return;
+    detectedStyle = await api("/api/voice/style", { method: "POST", body: JSON.stringify({ samples: texts }) });
+    if (detectedStyle.lowercase && voiceDraft.tones.casual) everyday.value = "casual";
+    const { max_exclaim, ...flags } = detectedStyle;
+    voiceDraft.tones[everyday.value].style = { ...Object.fromEntries(Object.entries(flags).filter(([, v]) => v)), max_exclaim };
+    showStyle(); renderEditors(); await doPreview();
+  } }, "Read my style");
+  everyday.addEventListener("change", () => { showStyle(); doPreview().catch(() => {}); });
+  renderEditors(); showStyle();
+  doPreview().catch(() => {});
+  return [
+    el("h1", {}, "How do you write?"),
+    el("p", {}, "Paste two or three messages you've really sent. Tieline matches your style, then picks a tone per person: formal for cold intros and investors, warm for people you know, casual lowercase texting for close ties. Drafts only; nothing is ever sent."),
+    ...samples, el("div", { class: "row" }, detect), found,
+    el("label", { class: "muted small", style: "display:block;margin-top:12px" }, "Your everyday tone for people you know"), everyday,
+    el("details", {}, el("summary", {}, "Edit templates and styles"),
+      el("div", { class: "muted small", style: "margin-top:6px" }, "Placeholders: " + PLACEHOLDERS), editors),
+    el("div", { class: "row" }, goal, el("button", { onclick: () => doPreview().catch((e) => status(e.message)) }, "Preview")), preview,
+    nav(true, "Save voice", async () => {
+      voiceDraft.samples = readSamples(); voiceDraft.default_tone = everyday.value;
+      voiceDraft = await api("/api/voice", { method: "POST", body: JSON.stringify(voiceDraft) });
+      setupStep = 2; renderSetup();
+    }),
+  ];
+}
+
+async function setupImport() {
+  const kinds = [
+    ["linkedin", "LinkedIn connections", ".csv", "LinkedIn → Settings → Data privacy → Get a copy of your data → Connections.csv"],
+    ["vcard", "Contacts", ".vcf", "Export from your phone, Google or Apple Contacts as vCard"],
+    ["ics", "Calendar", ".ics", "Past meetings become 'met' ties with dates. Future events are skipped"],
+  ];
+  const rows = kinds.map(([kind, label, accept, help]) => {
+    const out = el("div", { class: "small muted" });
+    const pick = el("input", { type: "file", accept, hidden: "" });
+    pick.addEventListener("change", async () => {
+      const f = pick.files[0]; pick.value = "";
+      if (!f) return;
+      out.textContent = "importing " + f.name + "…"; out.className = "small muted";
+      try {
+        const r = await api("/api/import", { method: "POST", body: JSON.stringify({ kind, content: await f.text() }) });
+        out.textContent = `${r.added} added, ${r.updated} updated, ${r.skipped} skipped` +
+          (r.blocked ? `, ${r.blocked} blocked (sensitive)` : "") + (r.expired ? `, ${r.expired} past retention` : "");
+        load().catch(() => {});
+      } catch (e) { out.textContent = e.message; out.className = "small error"; }
+    });
+    return el("div", { class: "item" }, el("div", { class: "row", style: "margin:0;align-items:center" },
+      el("b", { style: "flex:1" }, label), pick, el("button", { onclick: () => pick.click() }, "Choose " + accept)),
+      el("div", { class: "muted small" }, help), out);
+  });
+  return [
+    el("h1", {}, "Bring in who you already know"),
+    el("p", {}, "Files are read in this browser and sent only to your local Tieline. The same redaction and sensitive-topic rules apply as for captures."),
+    ...rows,
+    el("div", { class: "item" }, el("b", {}, "Email"), el("div", { class: "muted small" },
+      "Headers only (who you write to and how often), never message bodies. Run: ", el("code", { class: "cmd" }, "tieline import mail path/to/mail.mbox"))),
+    nav(true, "Done", async () => { finishSetup(false); }),
+  ];
+}
+
+// ---- tabs ---------------------------------------------------------------------
+let tab = "map";
+$("tabs").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button[data-tab]");
+  if (!b) return;
+  tab = b.dataset.tab;
+  for (const x of $("tabs").querySelectorAll("button")) x.classList.toggle("on", x === b);
+  for (const t of ["map", "updates", "watches", "agents"]) $("tab-" + t).hidden = t !== tab;
+  ({ updates: renderUpdates, watches: renderWatches, agents: renderAgents })[tab]?.().catch((e) => status(e.message));
+});
+function when(iso) { return iso ? iso.slice(0, 16).replace("T", " ") : "never"; }
+
+async function refreshUpdateCount() {
+  try {
+    const n = (await api("/api/updates")).updates.length;
+    $("updcount").hidden = !n; $("updcount").textContent = n;
+  } catch { /* not fatal */ }
+}
+
+async function renderUpdates() {
+  const box = $("tab-updates");
+  const r = await api("/api/updates");
+  const kids = [el("p", { class: "muted" }, "Things your watches found that mention people on your map. Nothing enters the graph until you accept it.")];
+  if (!r.updates.length) kids.push(el("p", { class: "muted" }, "Nothing new. Add watches from a person's panel or the Watches tab."));
+  for (const u of r.updates) {
+    const href = safeHref(u.url);
+    const act = (action) => async () => {
+      await api(`/api/updates/${u.id}`, { method: "POST", body: JSON.stringify({ action }) });
+      if (action === "accept") await load();
+      await renderUpdates(); refreshUpdateCount();
+    };
+    kids.push(el("div", { class: "item" },
+      href ? el("a", { href, target: "_blank", rel: "noopener noreferrer" }, u.title || u.url) : el("b", {}, u.title || u.url),
+      el("div", { class: "muted small" }, when(u.found_at) + (u.watch_label ? " · " + u.watch_label : "")),
+      u.summary ? el("div", { class: "excerpt" }, u.summary) : null,
+      el("div", {}, ...u.entities.map((e) => el("span", { class: "pill" }, e.name))),
+      el("div", { class: "row" }, el("button", { class: "primary", onclick: act("accept") }, "Accept"),
+        el("button", { onclick: act("dismiss") }, "Dismiss"))));
+  }
+  box.replaceChildren(...kids);
+}
+
+async function renderWatches() {
+  const box = $("tab-watches");
+  const r = await api("/api/watches");
+  const kids = [el("p", { class: "muted" }, "Watches check sources you choose (a news feed, a page, SEC filings) on a schedule and report mentions of people on your map. They never search the web for people on their own.")];
+  if (!r.enabled) kids.push(el("div", { class: "notice" }, "Watches are off. Set ", el("code", {}, "[watch] enabled = true"),
+    " in config.toml (and a contact ", el("code", {}, "user_agent"), " for SEC) and restart. You can still add them now."));
+  const kind = el("select", {}, ...["rss", "page", "edgar"].map((k) => el("option", { value: k }, { rss: "RSS / Atom feed", page: "Web page", edgar: "SEC EDGAR (CIK)" }[k])));
+  const target = el("input", { placeholder: "https://… or CIK digits" });
+  const label = el("input", { placeholder: "Label (optional)" });
+  const msg = el("div", { class: "small error" });
+  kids.push(el("h3", {}, "Add a watch"), el("div", { class: "row" }, kind, target), el("div", { class: "row" }, label,
+    el("button", { onclick: async () => {
+      msg.textContent = "";
+      try {
+        await api("/api/watches", { method: "POST", body: JSON.stringify({ kind: kind.value, target: target.value.trim(), label: label.value.trim() }) });
+        await renderWatches();
+      } catch (e) { msg.textContent = e.message; }
+    } }, "Add")), msg);
+  kids.push(el("h3", {}, `Your watches (${r.watches.length})`));
+  for (const w of r.watches) {
+    const toggle = el("input", { type: "checkbox" }); toggle.checked = w.enabled;
+    toggle.addEventListener("change", () => api(`/api/watches/${w.id}`, { method: "POST", body: JSON.stringify({ enabled: toggle.checked }) }).catch((e) => status(e.message)));
+    kids.push(el("div", { class: "item" },
+      el("div", {}, el("b", {}, w.label || w.kind), " ", el("span", { class: "pill" }, w.kind), w.entity_name ? el("span", { class: "pill" }, w.entity_name) : null),
+      el("div", { class: "muted small", style: "word-break:break-all" }, w.target),
+      el("div", { class: "muted small" }, `every ${w.interval_hours}h · last checked ${when(w.last_checked)}`),
+      w.last_error ? el("div", { class: "error small" }, w.last_error) : null,
+      el("div", { class: "row" }, el("label", { class: "small", style: "display:flex;gap:4px;align-items:center;flex:1" }, toggle, "enabled"),
+        checkNow(w, r.enabled),
+        el("button", { class: "danger", onclick: async () => {
+          if (!confirm("Delete this watch and its pending updates?")) return;
+          await api(`/api/watches/${w.id}`, { method: "DELETE" }); await renderWatches(); refreshUpdateCount();
+        } }, "Delete"))));
+  }
+  box.replaceChildren(...kids);
+}
+function checkNow(w, on) {
+  const b = el("button", { title: on ? "Check this source now" : "Watches are off in config", onclick: async () => {
+    try { await api(`/api/watches/${w.id}`, { method: "POST", body: JSON.stringify({ run: true }) }); status("check queued; results land in Updates"); }
+    catch (e) { status(e.message); }
+  } }, "Check now");
+  b.disabled = !on;
+  return b;
+}
+
+async function renderAgents() {
+  const box = $("tab-agents");
+  const r = await api("/api/agents");
+  const copy = (text) => el("button", { class: "small", onclick: async (ev) => {
+    await navigator.clipboard.writeText(text.replace("<YOUR_TOKEN>", token)); ev.target.textContent = "Copied with your token";
+  } }, "Copy");
+  const stdio = JSON.stringify({ mcpServers: { tieline: { command: "tieline", args: ["mcp"] } } }, null, 2);
+  const http = JSON.stringify({ mcpServers: { tieline: { type: "http", url: r.mcp_url, headers: { Authorization: "Bearer <YOUR_TOKEN>" } } } }, null, 2);
+  const hermes = `mcp_servers:\n  tieline:\n    command: tieline\n    args: ["mcp"]`;
+  box.replaceChildren(
+    el("p", { class: "muted" }, "Give your AI agents the same social context you have. They connect over MCP, see what you see (minus sensitive sources), and can draft outreach in your voice. They never send anything; drafts come back to you."),
+    el("div", {}, el("span", { class: "pill yes" }, `mode: ${r.mode}`), el("span", { class: "pill" }, r.include_sensitive ? "sensitive sources visible" : "sensitive sources hidden")),
+    el("h3", {}, "Tools agents get"), el("div", {}, ...r.tools.map((t) => el("span", { class: "pill" }, t))),
+    el("h3", {}, "Local agents (stdio)"), el("div", { class: "muted small" }, "Claude Desktop, Claude Code, Cursor and most MCP clients. Runs ", el("code", {}, "tieline mcp"), ", which reads your token from config."),
+    el("pre", { class: "snip" }, stdio), copy(stdio),
+    el("h3", {}, "Hermes Agent (~/.hermes/config.yaml)"), el("pre", { class: "snip" }, hermes), copy(hermes),
+    el("h3", {}, "Over HTTP"), el("div", { class: "muted small" }, "For clients that speak Streamable HTTP. Loopback only unless you expose it yourself."),
+    el("pre", { class: "snip" }, http), copy(http),
+    el("p", { class: "muted small" }, "Read-only agents: set ", el("code", {}, "[agents] mode = \"read\""), ". Everything an agent writes is tagged with its name and shows up as a source you can delete."));
+}
+
+// ---- person panel: outreach and watches -------------------------------------
+function outreachSection(d) {
+  const out = el("div");
+  const toneSel = el("select", {}, el("option", { value: "" }, "tone: automatic"));
+  const pinned = el("select", { title: "Always use this tone with them" }, el("option", { value: "" }, "pick per message"));
+  const goal = el("input", { placeholder: "What do you want? (optional)" });
+  api("/api/voice").then((v) => {
+    for (const t of Object.keys(v.tones)) { toneSel.append(el("option", { value: t }, t)); pinned.append(el("option", { value: t }, "always " + t)); }
+    pinned.value = d.tone || "";
+  }).catch(() => {});
+  pinned.addEventListener("change", () => api(`/api/entities/${d.id}/tone`, { method: "POST", body: JSON.stringify({ tone: pinned.value || null }) })
+    .then(() => status("tone saved")).catch((e) => status(e.message)));
+  const go = el("button", { class: "primary", onclick: async () => {
+    try {
+      const r = await api("/api/outreach", { method: "POST", body: JSON.stringify({ entity: d.id, goal: goal.value, tone: toneSel.value || null }) });
+      const text = (r.subject ? "Subject: " + r.subject + "\n\n" : "") + r.body;
+      out.replaceChildren(el("div", { class: "muted small" }, `${r.tone} · ${r.reason}`),
+        el("div", { class: "draft" }, text),
+        el("div", { class: "row" }, el("button", { onclick: async (ev) => { await navigator.clipboard.writeText(text); ev.target.textContent = "Copied"; } }, "Copy")),
+        r.facts.length ? el("div", { class: "muted small" }, "Based on: " + r.facts.join(" · ")) : null);
+    } catch (e) { out.replaceChildren(el("div", { class: "error" }, e.message)); }
+  } }, "Draft");
+  return [el("h3", {}, "Reach out"), el("div", { class: "row" }, goal), el("div", { class: "row" }, toneSel, pinned, go), out,
+    el("div", { class: "muted small" }, "Drafts use only facts on your map, in your voice. Tieline never sends anything.")];
+}
+
+function watchSection(d) {
+  const out = el("div");
+  const btn = el("button", { onclick: async () => {
+    const r = await api(`/api/watches/suggest?entity=${d.id}`);
+    out.replaceChildren(...r.suggestions.map((sg) => el("div", { class: "item" }, el("div", {}, sg.label),
+      el("div", { class: "muted small", style: "word-break:break-all" }, sg.target),
+      el("button", { class: "small", onclick: async (ev) => {
+        try {
+          await api("/api/watches", { method: "POST", body: JSON.stringify({ ...sg, about: d.id }) });
+          ev.target.textContent = "Watching"; ev.target.disabled = true;
+        } catch (e) { ev.target.replaceWith(el("span", { class: "error small" }, e.message)); }
+      } }, "Watch"))));
+  } }, "Suggest watches");
+  return [el("h3", {}, "Keep me updated"), btn, out];
 }
 
 const panel = $("panel");

@@ -49,3 +49,16 @@ def test_forget_by_name(capsys, tmp_path):
     code, out = run(capsys, tmp_path, "forget", "jane doe")
     assert code == 1
     assert "no entity" in out.err
+
+
+def test_me_and_import(capsys, tmp_path):
+    from test_imports import LINKEDIN
+    (tmp_path / "c.csv").write_text(LINKEDIN)
+    code, out = run(capsys, tmp_path, "import", "linkedin", str(tmp_path / "c.csv"))
+    assert code == 1 and "who you are" in out.err
+    code, out = run(capsys, tmp_path, "me", "Ben Vaccaro", "--email", "ben@example.com")
+    assert code == 0 and out.out.strip() == "Ben Vaccaro <ben@example.com>"
+    code, out = run(capsys, tmp_path, "import", "linkedin", str(tmp_path / "c.csv"))
+    assert code == 0 and "2 added" in out.out
+    code, out = run(capsys, tmp_path, "watch", "list")
+    assert code == 0

@@ -287,3 +287,72 @@ def test_sample_data_round_trip(server):
     assert status == 200
     _, graph, _ = call(base, "GET", "/api/graph")
     assert graph["nodes"] == []
+
+
+def test_me_voice_import_outreach_flow(server):
+    from test_imports import LINKEDIN
+    base = server()
+    assert call(base, "POST", "/api/import", {"kind": "linkedin", "content": LINKEDIN})[0] == 409
+    status, body, _ = call(base, "POST", "/api/me", {"name": "Ben Vaccaro", "emails": ["ben@example.com"]})
+    assert status == 200 and body["me"]["name"] == "Ben Vaccaro"
+    assert call(base, "POST", "/api/me", {"name": "x", "emails": ["not-an-email"]})[0] == 400
+    status, res, _ = call(base, "POST", "/api/import", {"kind": "linkedin", "content": LINKEDIN})
+    assert status == 200 and res["added"] == 2
+    status, style, _ = call(base, "POST", "/api/voice/style", {"samples": ["hey! you free thurs?", "ya works"]})
+    assert style["lowercase"] is True
+    v = call(base, "GET", "/api/voice")[1]
+    v["default_tone"] = "casual"
+    assert call(base, "POST", "/api/voice", v)[0] == 200
+    status, pv, _ = call(base, "POST", "/api/voice/preview", {"voice": v, "goal": "coffee?"})
+    assert status == 200 and "ben" in pv["previews"]["warm"]["body"].lower() and "(example)" in pv["sample"]["name"]
+    status, d, _ = call(base, "POST", "/api/outreach", {"entity": "Maya Chen", "goal": "coffee next week?"})
+    assert status == 200 and d["to"]["name"] == "Maya Chen" and d["tone"] in d["tones"]
+    graph = call(base, "GET", "/api/graph")[1]
+    assert [n["name"] for n in graph["nodes"] if n["is_you"]] == ["Ben Vaccaro"]
+    maya = next(n for n in graph["nodes"] if n["name"] == "Maya Chen")
+    assert call(base, "POST", f"/api/entities/{maya['id']}/tone", {"tone": "formal"})[1]["tone"] == "formal"
+    assert call(base, "POST", f"/api/entities/{maya['id']}/tone", {"tone": "pirate"})[0] == 400
+    dossier = call(base, "GET", f"/api/entities/{maya['id']}/dossier")[1]
+    assert dossier["tone"] == "formal"
+    intro = call(base, "GET", "/api/intro?to=Maya%20Chen")[1]
+    assert intro["assessment"].startswith("Direct tie")
+
+
+def test_watch_and_update_routes(server):
+    base = server()
+    call(base, "POST", "/api/captures", CAPTURE)
+    status, w, _ = call(base, "POST", "/api/watches", {"kind": "rss", "target": "https://news.example/f", "about": "Jane Doe"})
+    assert status == 201 and w["enabled_globally"] is False
+    assert call(base, "POST", f"/api/watches/{w['id']}", {"run": True})[0] == 409  # watchlists off
+    assert call(base, "POST", f"/api/watches/{w['id']}", {"enabled": False})[1]["enabled"] is False
+    listed = call(base, "GET", "/api/watches")[1]
+    assert listed["enabled"] is False and listed["watches"][0]["entity_name"] == "Jane Doe"
+    jane = next(e for e in call(base, "GET", "/api/entities")[1]["entities"] if e["name"] == "Jane Doe")
+    sugg = call(base, "GET", f"/api/watches/suggest?entity={jane['id']}")[1]["suggestions"]
+    assert sugg[0]["target"].startswith("https://news.google.com/rss/search?q=")
+    assert call(base, "GET", "/api/updates")[1] == {"updates": []}
+    assert call(base, "POST", "/api/updates/99", {"action": "accept"})[0] == 404
+    assert call(base, "DELETE", f"/api/watches/{w['id']}")[0] == 200
+
+
+def test_scan_route(server):
+    base = server()
+    call(base, "POST", "/api/captures", CAPTURE)
+    status, r, _ = call(base, "POST", "/api/scan", {"text": "Jane Doe spoke today.", "structured": []})
+    assert status == 200 and [k["name"] for k in r["known"]] == ["Jane Doe"]
+
+
+def test_agents_route_reports_mcp_endpoint(server):
+    base = server()
+    r = call(base, "GET", "/api/agents")[1]
+    assert r["mode"] == "write" and r["mcp_url"].endswith("/mcp") and "tieline_search" in r["tools"]
+
+
+def test_port_in_use_reports_the_real_error(server, tmp_path):
+    base = server()
+    port = int(base.rsplit(":", 1)[1])
+    toml = tmp_path / "c2.toml"
+    toml.write_text(f'[paths]\ndata_dir = "{tmp_path / "data2"}"\n')
+    cfg = load_config(path=toml, env={}, cli={"port": port})
+    with pytest.raises(OSError):
+        make_server(cfg, token=TOKEN)

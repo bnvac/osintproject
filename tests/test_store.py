@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -117,7 +118,6 @@ def test_entity_lists_images_from_its_sources(store):
 
 
 def test_migrates_v0_screenshot_column(tmp_path):
-    import sqlite3
     shots = tmp_path / "shots"
     shots.mkdir()
     (shots / "old.png").write_bytes(PNG)
@@ -198,3 +198,104 @@ def test_image_ids_are_never_reused(store):
     store.delete_captures([r1["id"]])
     r2 = cap(store, [{"name": "B", "kind": "person"}], images=[img(b"\x89PNG\r\n\x1a\nsecond")])
     assert r2["image_ids"][0] != r1["image_ids"][0]
+
+
+# ---- v2: self, settings, tone, import keys, watches, updates -------------------
+
+def test_settings_round_trip_json(store):
+    assert store.get_setting("voice", {"x": 1}) == {"x": 1}
+    store.set_setting("voice", {"default_tone": "warm", "samples": ["hey"]})
+    assert store.get_setting("voice")["samples"] == ["hey"]
+
+
+def test_self_entity_survives_orphan_cleanup_and_purge(store):
+    me = store.set_self("Ben Vaccaro", emails=["ben@example.com"])
+    assert store.get_self() == {"name": "Ben Vaccaro", "emails": ["ben@example.com"], "entity_id": me}
+    cap(store, [{"name": "Old Contact", "kind": "person"}], captured_at=NOW - timedelta(days=900))
+    store.purge(30, now=NOW)
+    names = [e["name"] for e in store.list_entities()]
+    assert names == ["Ben Vaccaro"]
+
+
+def test_set_self_renames_existing_self(store):
+    a = store.set_self("Ben")
+    b = store.set_self("Ben Vaccaro")
+    assert a == b and store.get_entity(a)["name"] == "Ben Vaccaro"
+
+
+def test_entity_tone_override(store):
+    eid = cap(store, [{"name": "Jane Doe", "kind": "person"}])["entity_ids"]["Jane Doe"]
+    store.set_entity_tone(eid, "casual")
+    assert store.get_entity(eid)["tone"] == "casual"
+    store.set_entity_tone(eid, None)
+    assert store.get_entity(eid)["tone"] is None
+
+
+def test_import_key_is_unique_and_findable(store):
+    first = cap(store, [{"name": "Jane Doe", "kind": "person"}], import_key="linkedin:jane")
+    assert store.capture_by_import_key("linkedin:jane") == first["id"]
+    with pytest.raises(sqlite3.IntegrityError):
+        cap(store, [{"name": "Jane Doe", "kind": "person"}], import_key="linkedin:jane")
+    assert store.capture_by_import_key("nope") is None
+
+
+def test_watch_crud_and_due(store):
+    eid = cap(store, [{"name": "Kestrel Robotics", "kind": "org"}])["entity_ids"]["Kestrel Robotics"]
+    wid = store.add_watch(kind="rss", target="https://example.com/feed.xml", label="Kestrel news",
+                          entity_id=eid, interval_hours=24)
+    w = store.get_watch(wid)
+    assert w["kind"] == "rss" and w["entity_id"] == eid and w["enabled"] and w["state"] == {}
+    assert [x["id"] for x in store.due_watches(NOW)] == [wid]
+    store.record_watch_check(wid, NOW, {"seen": ["a"]}, error=None)
+    assert store.due_watches(NOW + timedelta(hours=1)) == []
+    assert [x["id"] for x in store.due_watches(NOW + timedelta(hours=25))] == [wid]
+    store.set_watch_enabled(wid, False)
+    assert store.due_watches(NOW + timedelta(days=9)) == []
+    store.delete_watch(wid)
+    assert store.list_watches() == []
+
+
+def test_updates_dedupe_by_fingerprint_and_review(store):
+    eid = cap(store, [{"name": "Jane Doe", "kind": "person"}])["entity_ids"]["Jane Doe"]
+    wid = store.add_watch(kind="rss", target="https://example.com/f", label="Trade press", entity_id=None, interval_hours=24)
+    u = store.add_update(wid, url="https://example.com/1", title="Jane Doe joins Kestrel", summary="s",
+                         entity_ids=[eid], fingerprint="fp1", found_at=NOW)
+    assert store.add_update(wid, url="https://example.com/1", title="dup", summary="", entity_ids=[eid],
+                            fingerprint="fp1", found_at=NOW) is None
+    [row] = store.list_updates("pending")
+    assert row["id"] == u and row["entities"] == [{"id": eid, "name": "Jane Doe", "kind": "person"}]
+    assert row["watch_label"] == "Trade press"
+    store.set_update_status(u, "dismissed")
+    assert store.list_updates("pending") == [] and store.list_updates("dismissed")[0]["id"] == u
+
+
+def test_forget_removes_watches_and_updates_about_entity(store):
+    eid = cap(store, [{"name": "Jane Doe", "kind": "person"}])["entity_ids"]["Jane Doe"]
+    store.add_watch(kind="page", target="https://example.com/jane", label="", entity_id=eid, interval_hours=24)
+    other = store.add_watch(kind="rss", target="https://example.com/f", label="", entity_id=None, interval_hours=24)
+    store.add_update(other, url="u", title="t", summary="", entity_ids=[eid], fingerprint="x", found_at=NOW)
+    store.forget_entity(eid)
+    assert [w["id"] for w in store.list_watches()] == [other]
+    assert store.list_updates("pending") == []
+
+
+def test_migrates_v1_database(tmp_path):
+    db = sqlite3.connect(tmp_path / "db.sqlite3")
+    db.executescript(
+        "CREATE TABLE captures (id INTEGER PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',"
+        " text TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'selection',"
+        " tags TEXT NOT NULL DEFAULT '[]', identifiers TEXT NOT NULL DEFAULT '{}', sensitive TEXT NOT NULL DEFAULT '[]',"
+        " screenshot TEXT, captured_at TEXT NOT NULL);"
+        "CREATE TABLE entities (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, key TEXT NOT NULL,"
+        " created_at TEXT NOT NULL, photo_image_id INTEGER, UNIQUE (kind, key));"
+        "INSERT INTO entities (kind, name, key, created_at) VALUES ('person', 'Jane Doe', 'jane doe', '2026-01-01');"
+        "PRAGMA user_version = 1;"
+    )
+    db.commit()
+    db.close()
+    s = Store(tmp_path / "db.sqlite3", tmp_path / "m")
+    assert s.get_entity(1)["tone"] is None
+    s.add_capture(url="x", import_key="k", entities=[{"name": "Jane Doe", "kind": "person"}])
+    assert s.capture_by_import_key("k") is not None
+    assert s.db.execute("PRAGMA user_version").fetchone()[0] == 2
+    s.close()

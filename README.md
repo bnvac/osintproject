@@ -1,13 +1,18 @@
 # Tieline
 
-A personal relationship-intelligence graph. Clip snippets, whole pages, links,
+Social intelligence for you and your agents. A personal relationship-intelligence graph. Clip snippets, whole pages, links,
 photos and screenshots from any site with a browser extension, tag who and what they are about,
 and Tieline builds a scored map of your professional network: who knows whom, who works
 where, how strong each tie is, and the warmest introduction path between any two people.
 Every fact links back to the page it came from. The graph exports to an Obsidian vault,
 so Obsidian's graph view becomes your map.
 
-Everything runs locally. No crawling, no third-party enrichment APIs, no cloud.
+Your AI agents (Hermes, Claude, Cursor, anything that speaks MCP) can use the same map: look people
+up, find a warm path, and draft outreach in your voice, from formal to lowercase texting. Watchlists
+keep an eye on sources you choose and bring back updates for you to accept.
+
+Everything runs locally. No crawling, no people-search, no third-party enrichment APIs, no cloud.
+Nothing is ever sent on your behalf: drafts come back to you.
 
 ```
  browser extension ──(you click)──▶ tieline serve (127.0.0.1) ──▶ SQLite + photos   
@@ -45,6 +50,10 @@ It loads a small fictional network tagged `sample`; **Clear sample data** remove
    add connections (`works_at`, `knows`, `invested_in`…), add a note and tags, then save.
 6. Browse: open <http://127.0.0.1:8765>, or set `paths.vault_dir` and run `tieline export`.
 
+The first time you open the map, setup asks three things, each skippable (**You & voice** reopens it):
+who you are (you become the centre of the map), how you write (paste a few real messages), and which
+contacts to import.
+
 ## Capture modes
 
 | Menu item | What is sent |
@@ -54,7 +63,85 @@ It loads a small fictional network tagged `sample`; **Clear sample data** remove
 | Capture link | link text and target URL |
 | Capture image | the image (downloaded, or cropped from the tab if the site blocks it), its alt text and caption |
 | Capture page + screenshot | page or selection text plus a PNG of the visible tab |
-| Toolbar popup | current selection, with optional full-page text and screenshot |
+| Scan page for people | the people and organisations the page publishes as schema.org data (JSON-LD, microdata), plus page text |
+| Toolbar popup | current selection, with optional full-page text, **Scan page** and screenshot |
+
+**Scan page** reads what the site already declares about people (name, job title, employer, profile
+links), for example team pages and articles with author markup. Results arrive unticked and labelled
+*from page data*; employers become suggested `works_at` connections. Nothing is saved until you tick
+names and press Save, and the scan never follows links.
+
+## You, your voice and outreach
+
+Tell Tieline who you are (setup, or `tieline me "Your Name" --email you@work.com`). Then paste two or
+three messages you've really sent: it reads your style (lowercase, contractions, sign-offs, final
+periods, exclamation marks) and applies it to your everyday tone. Three tones ship, each a template
+you can edit:
+
+| Tone | Used for (automatic) |
+|---|---|
+| `formal` | no direct tie yet, or a formal relation (`invested_in`, `board_member_of`, `advises`) |
+| `warm` | people you have a tie with |
+| `casual` | close ties (strength >= `outreach.close_strength`): "hey maya! saw the series a news…" |
+
+In a person's panel, **Reach out** drafts a message from facts on your map only (shared contact,
+the latest source about them, their employer) and says why it chose the tone. Pin a tone per person
+if the automatic choice is wrong. Drafts are copied, never sent.
+
+## Imports
+
+Bring in data you already own. Every record goes through the same redaction and sensitive-topic rules
+as a capture, links to you, and keeps its source; re-importing updates instead of duplicating.
+
+| Source | How | Becomes |
+|---|---|---|
+| LinkedIn `Connections.csv` | setup, or `tieline import linkedin FILE` | `knows` + `works_at`, dated by when you connected |
+| Contacts `.vcf` | setup, or `tieline import vcard FILE` | people with their org |
+| Calendar `.ics` | setup, or `tieline import ics FILE` | `met` ties for past meetings (future, cancelled and large events skipped) |
+| Mail `.mbox` | `tieline import mail FILE` | `emails` ties from headers only; never bodies |
+
+## Agents (MCP)
+
+Tieline is an MCP server, so agents that act for you get the same context you have:
+`tieline_search`, `tieline_dossier`, `tieline_intro_path`, `tieline_draft_outreach`, `tieline_voice`,
+`tieline_updates`, and in write mode `tieline_log_interaction`, `tieline_review_update`, `tieline_add_watch`.
+The **Agents** tab in the UI shows the live list and copyable configs.
+
+Stdio (Claude Desktop, Claude Code, Cursor and most clients) runs a small bridge to `tieline serve`:
+
+```json
+{ "mcpServers": { "tieline": { "command": "tieline", "args": ["mcp"] } } }
+```
+
+Hermes Agent (`~/.hermes/config.yaml`):
+
+```yaml
+mcp_servers:
+  tieline:
+    command: tieline
+    args: ["mcp"]
+```
+
+Hermes passes stdio servers a filtered environment, so the bridge finds its token through the
+default data dir or `server.token_file`, not `TIELINE_TOKEN`. Clients that speak Streamable HTTP can
+use `http://127.0.0.1:8765/mcp` with `Authorization: Bearer <token>`.
+
+Agents see what you see, minus sensitive sources (`agents.include_sensitive`), through the same
+redaction rules. Anything an agent writes is tagged with its name and appears as a deletable source.
+`agents.mode = "read"` removes the write tools. Drafts carry an instruction not to send without
+your approval; Tieline itself has no way to send.
+
+## Watchlists
+
+Off by default (`watch.enabled = false`). When on, Tieline checks sources **you add**: an RSS/Atom
+feed, a single page, or a company's SEC EDGAR filings by CIK. A person's panel can suggest a news
+feed for them. Each check looks for people already on your map (full names for people), and each hit
+lands in the **Updates** tab with its link. Accept turns it into a sourced capture; dismiss drops it.
+
+Watches never search for people, follow links or log in. Fetches refuse private, loopback and
+link-local addresses (checked again on every redirect), obey robots.txt for pages, cap response size,
+wait 1 s between requests to one host and run at most every `watch.min_interval_hours`. SEC requires
+a contact `watch.user_agent`.
 
 ## Photos
 
@@ -89,6 +176,10 @@ It loads a small fictional network tagged `sample`; **Clear sample data** remove
 | `tieline forget NAME` | delete an entity, its links, and captures only about them |
 | `tieline merge KEEP DROP` | merge duplicates; DROP's name becomes an alias |
 | `tieline purge [--days N]` | apply retention now |
+| `tieline me [NAME] [--email E ...]` | show or set who you are |
+| `tieline import {linkedin,vcard,ics,mail} FILE` | import your own exports |
+| `tieline watch list` / `tieline watch run` | list watches, or check the due ones now |
+| `tieline mcp [--url URL]` | MCP stdio server for agents (needs `tieline serve` running) |
 
 ## Configuration
 
@@ -119,6 +210,8 @@ generated `<data_dir>/token`.
     settings = {
       paths.vault_dir = "/home/ben/Obsidian/Main";
       privacy = { sensitive_policy = "block"; retention_days = 730; };
+      agents.mode = "read";
+      watch = { enabled = true; user_agent = "tieline (you@example.com)"; };
     };
   };
 }
@@ -127,10 +220,13 @@ generated `<data_dir>/token`.
 The unit is hardened (`ProtectSystem=strict`, no capabilities, syscall filter). The token
 arrives through `LoadCredential`, and no firewall port is opened. Binding a non-loopback
 address (for example a tailnet IP) also requires `settings.server.allow_remote = true`.
+With `settings.watch.enabled`, the unit also waits for `network-online.target` and points
+`SSL_CERT_FILE` at the system CA bundle.
 
 ## Guardrails (built in, not optional)
 
-- **Manual capture only.** Nothing is collected unless you click. No crawler, no scheduled scraping.
+- **You decide what is collected.** Captures need a click. Watchlists are off by default, check only
+  sources you added, and never add anything to the graph until you accept it. No crawler, no people-search.
 - **You confirm entities.** Name suggestions start unticked, which keeps false joins out of the graph.
 - **Provenance.** Every mention and relation stores the source URL and time.
 - **Hard identifiers redacted.** SSNs and Luhn-valid card numbers are stripped before storage.
@@ -139,7 +235,9 @@ address (for example a tailnet IP) also requires `settings.server.allow_remote =
   `sensitive_policy = "block"` refuses them outright.
 - **Forget / retention.** `forget` removes a person completely, and `retention_days` ages data out.
 - **Local by default.** The server binds to loopback, needs a bearer token, and allows CORS
-  only from extension origins.
+  only from extension origins. `/mcp` uses the same token and rejects browser origins.
+- **Agents are bounded.** Same redaction, sensitive sources hidden, writes tagged and deletable,
+  a read-only mode, and no tool that sends anything.
 
 Use it on people you actually deal with professionally. If you hold data on people in the
 EU/UK for business purposes, GDPR applies (lawful basis, transparency, deletion requests);
@@ -151,7 +249,7 @@ EU/UK for business purposes, GDPR applies (lawful basis, transparency, deletion 
 nix develop                         # python + pytest + node + ruff
 pytest                              # unit + HTTP tests
 nix flake check                     # builds the package and runs the tests in the sandbox
-TIELINE_TOKEN=$(tieline token) node scripts/e2e-extension.js   # browser E2E (needs Playwright + running server)
+TIELINE_TOKEN=$(tieline token) node scripts/e2e-extension.js   # browser E2E (Playwright, a running server, empty data dir)
 ```
 
 CI (`.github/workflows/ci.yml`) runs the tests on Linux, macOS and Windows with Python

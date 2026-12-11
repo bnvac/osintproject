@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 POLICIES = ("flag", "block")
+AGENT_MODES = ("read", "write")
 
 
 class ConfigError(Exception):
@@ -54,11 +55,45 @@ class ScoringConfig:
 
 
 @dataclass(frozen=True)
+class AgentsConfig:
+    mode: str = "write"               # "read" hides every tool that changes data
+    include_sensitive: bool = False   # sensitive captures stay out of agent answers
+
+
+@dataclass(frozen=True)
+class WatchConfig:
+    enabled: bool = False             # watchlists only run when you turn them on
+    tick_minutes: int = 15            # how often the scheduler looks for due watches
+    min_interval_hours: int = 6       # floor for any watch's own interval
+    default_interval_hours: int = 24
+    user_agent: str = ""              # SEC EDGAR requires a contact, e.g. "Tieline you@example.com"
+    max_bytes: int = 2_000_000
+    timeout_seconds: int = 15
+    respect_robots: bool = True
+    max_watches: int = 200
+
+
+@dataclass(frozen=True)
+class OutreachConfig:
+    close_strength: float = 4.0       # tie strength at which drafts switch to your casual voice
+    formal_relations: tuple[str, ...] = ("invested_in", "board_member_of", "board", "advises")
+
+
+@dataclass(frozen=True)
+class ImportsConfig:
+    max_attendees: int = 25           # calendar events bigger than this are treated as noise
+
+
+@dataclass(frozen=True)
 class Config:
     server: ServerConfig = field(default_factory=ServerConfig)
     paths: PathsConfig = field(default_factory=PathsConfig)
     privacy: PrivacyConfig = field(default_factory=PrivacyConfig)
     scoring: ScoringConfig = field(default_factory=ScoringConfig)
+    agents: AgentsConfig = field(default_factory=AgentsConfig)
+    watch: WatchConfig = field(default_factory=WatchConfig)
+    outreach: OutreachConfig = field(default_factory=OutreachConfig)
+    imports: ImportsConfig = field(default_factory=ImportsConfig)
     source: Path | None = None
 
 
@@ -87,6 +122,28 @@ _SCHEMA: dict[str, dict[str, tuple[type | tuple[type, ...], Any]]] = {
         "explicit_weight": ((int, float), lambda v: v >= 0 or "must be >= 0"),
         "co_mention_weight": ((int, float), lambda v: v >= 0 or "must be >= 0"),
     },
+    "agents": {
+        "mode": (str, lambda v: v in AGENT_MODES or f"must be one of {', '.join(AGENT_MODES)}"),
+        "include_sensitive": (bool, None),
+    },
+    "watch": {
+        "enabled": (bool, None),
+        "tick_minutes": (int, lambda v: v >= 1 or "must be >= 1"),
+        "min_interval_hours": (int, lambda v: v >= 1 or "must be >= 1"),
+        "default_interval_hours": (int, lambda v: v >= 1 or "must be >= 1"),
+        "user_agent": (str, None),
+        "max_bytes": (int, lambda v: v > 0 or "must be positive"),
+        "timeout_seconds": (int, lambda v: 1 <= v <= 120 or "must be 1-120"),
+        "respect_robots": (bool, None),
+        "max_watches": (int, lambda v: v >= 1 or "must be >= 1"),
+    },
+    "outreach": {
+        "close_strength": ((int, float), lambda v: v > 0 or "must be > 0"),
+        "formal_relations": (list, lambda v: all(isinstance(x, str) for x in v) or "must be a list of strings"),
+    },
+    "imports": {
+        "max_attendees": (int, lambda v: v >= 1 or "must be >= 1"),
+    },
 }
 
 # env var -> (section, key, parser)
@@ -98,6 +155,8 @@ _ENV = {
     "TIELINE_CACHE_DIR": ("paths", "cache_dir", str),
     "TIELINE_VAULT_DIR": ("paths", "vault_dir", str),
     "TIELINE_SENSITIVE_POLICY": ("privacy", "sensitive_policy", str),
+    "TIELINE_AGENTS_MODE": ("agents", "mode", str),
+    "TIELINE_WATCH_ENABLED": ("watch", "enabled", lambda v: _parse_bool(v)),
 }
 
 # cli key -> (section, key)
@@ -134,6 +193,15 @@ def default_config_path(env: Mapping[str, str], platform: str | None = None) -> 
     if "TIELINE_CONFIG" in env:
         return Path(env["TIELINE_CONFIG"])
     return _platform_dir(env, "config", platform or sys.platform) / "config.toml"
+
+
+def _parse_bool(v: str) -> bool:
+    low = v.strip().lower()
+    if low in ("1", "true", "yes", "on"):
+        return True
+    if low in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(v)
 
 
 def _merge(raw: dict, section: str, key: str, value: Any) -> None:
@@ -212,6 +280,7 @@ def load_config(
         raise ConfigError("invalid configuration" + (f" ({path})" if path.exists() else "") + ":\n  " + "\n  ".join(errors))
 
     s, p, pr, sc = (raw.get(k, {}) for k in ("server", "paths", "privacy", "scoring"))
+    ag, wa, ou, im = (raw.get(k, {}) for k in ("agents", "watch", "outreach", "imports"))
     return Config(
         server=ServerConfig(
             host=s.get("host", "127.0.0.1"),
@@ -228,6 +297,10 @@ def load_config(
         ),
         privacy=PrivacyConfig(**pr),
         scoring=ScoringConfig(**{k: float(v) for k, v in sc.items()}),
+        agents=AgentsConfig(**ag),
+        watch=WatchConfig(**wa),
+        outreach=OutreachConfig(**{k: (tuple(v) if k == "formal_relations" else float(v)) for k, v in ou.items()}),
+        imports=ImportsConfig(**im),
         source=path if path.exists() else None,
     )
 

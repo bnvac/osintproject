@@ -6,6 +6,8 @@ let
   cfg = config.services.tieline;
   toml = pkgs.formats.toml { };
   configFile = toml.generate "tieline.toml" cfg.settings;
+  # Watchlists make outbound HTTPS requests; only then wait for the network and pin the CA bundle.
+  watching = (cfg.settings.watch or { }).enabled or false;
 in
 {
   options.services.tieline = {
@@ -71,6 +73,12 @@ in
           paths.vault_dir = "/home/ben/Obsidian/Main";
           privacy = { sensitive_policy = "block"; retention_days = 730; };
           scoring.half_life_days = 365;
+          agents.mode = "read";              # MCP agents may read but not write
+          watch = {                          # off by default: no outbound requests
+            enabled = true;
+            user_agent = "tieline (you@example.com)";   # SEC EDGAR requires a contact
+            min_interval_hours = 6;
+          };
         }
       '';
       description = "Rendered to /etc/tieline/config.toml. See config.example.toml for every key.";
@@ -89,10 +97,13 @@ in
     systemd.services.tieline = {
       description = "Tieline relationship graph API";
       wantedBy = [ "multi-user.target" ];
-      after = [ "network.target" ];
+      after = [ "network.target" ] ++ lib.optional watching "network-online.target";
+      wants = lib.optional watching "network-online.target";
       restartTriggers = [ configFile ];
       environment = lib.optionalAttrs (cfg.tokenFile != null) {
         TIELINE_TOKEN_FILE = "%d/token";
+      } // lib.optionalAttrs watching {
+        SSL_CERT_FILE = config.security.pki.caBundle;
       };
       serviceConfig = {
         ExecStart = "${lib.getExe cfg.package} --config /etc/tieline/config.toml serve";
@@ -118,6 +129,8 @@ in
         ProtectClock = true;
         ProtectHostname = true;
         ProtectProc = "invisible";
+        # AF_INET/6 also carry watchlist fetches. The app itself refuses private and loopback
+        # targets (SSRF guard), so no IPAddressDeny is needed for that.
         RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
         RestrictNamespaces = true;
         RestrictRealtime = true;

@@ -1,7 +1,8 @@
-// End-to-end check in headless Chromium against a running `tieline serve`:
-//   onboarding + sample data, extension options, capture with photos (file picker, a rotated
-//   phone JPEG with GPS text in EXIF), right-click image capture (download and crop fallback),
-//   profile photo upload in the graph UI. Fails loudly on any page error or broken assertion.
+// End-to-end check in headless Chromium against a running `tieline serve` with an empty data dir:
+//   onboarding (token, skip, sample data, then you / voice / import), extension options, capture with
+//   photos (file picker, a rotated phone JPEG with GPS text in EXIF), right-click image capture
+//   (download and crop fallback), page scan of schema.org data, profile photo upload, and the
+//   Updates / Watches / Agents tabs plus an outreach draft. Fails loudly on any page error.
 // Usage: TIELINE_TOKEN=$(tieline token) [TIELINE_URL=http://127.0.0.1:8765] node scripts/e2e-extension.js [out-dir]
 const { chromium } = require('playwright');
 const fs = require('fs');
@@ -56,6 +57,18 @@ async function api(p, opts = {}) {
   fs.writeFileSync(path.join(OUT, 'phone.jpg'), phoneJpeg);
   const site = http.createServer((req, res) => {
     if (req.url === '/photo.jpg') { res.writeHead(200, { 'Content-Type': 'image/jpeg' }); return res.end(plainJpeg); }
+    if (req.url === '/team') {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      return res.end(`<title>Kestrel team</title>
+        <script type="application/ld+json">{"@context":"https://schema.org","@graph":[
+          {"@type":"Person","name":"Dana Whitfield","jobTitle":"CFO","worksFor":{"@type":"Organization","name":"Kestrel Analytics"},
+           "sameAs":["https://www.linkedin.com/in/dana-example","javascript:alert(1)"]}]}</script>
+        <script type="application/ld+json">{ not json </script>
+        <div itemscope itemtype="https://schema.org/Person"><span itemprop="name">Omar Haddad</span>,
+          <span itemprop="jobTitle">Head of Sales</span> at
+          <span itemprop="worksFor" itemscope itemtype="https://schema.org/Organization"><span itemprop="name">Kestrel Analytics</span></span></div>
+        <p>Dana Whitfield and Omar Haddad lead Kestrel Analytics.</p>`);
+    }
     res.writeHead(200, { 'Content-Type': 'text/html' });
     res.end('<h1>Team</h1><figure><img src="/photo.jpg" alt="Jane Doe headshot" width="160" height="80"><figcaption>Jane Doe, CTO</figcaption></figure>');
   });
@@ -79,7 +92,11 @@ async function api(p, opts = {}) {
   await ui.waitForFunction(() => document.getElementById('tokenmsg').textContent.length > 0);
   ok((await ui.textContent('#tokenmsg')).includes('rejected'), 'bad token rejected with a clear message');
   await ui.fill('#tokeninput', TOKEN); await ui.click('#tokensave');
+  await ui.waitForSelector('#ob-setup:not([hidden]) h1');
+  ok((await ui.textContent('#ob-setup h1')) === 'Who are you?', 'setup starts with who you are');
+  await ui.click('#ob-setup button:has-text("Skip for now")');
   await ui.waitForSelector('#ob-empty:not([hidden])');
+  ok(true, 'setup can be skipped');
   await ui.screenshot({ path: path.join(OUT, '2-onboard-empty.png') });
   await ui.click('#trysample');
   await ui.waitForFunction(() => /entities/.test(document.getElementById('status').textContent) && document.getElementById('onboard').hidden);
@@ -91,6 +108,39 @@ async function api(p, opts = {}) {
   await ui.click('#clearsample');
   await ui.waitForSelector('#ob-empty:not([hidden])');
   ok(true, 'sample data cleared, back to empty state');
+
+  // 1b. Setup: who you are, your voice from real messages, a contacts import.
+  console.log('setup');
+  await ui.click('#obsetup');
+  await ui.waitForSelector('#ob-setup:not([hidden]) input');
+  const [nameIn, mailIn] = await ui.$$('#ob-setup input');
+  await nameIn.fill('Alex Morgan'); await mailIn.fill('alex@example.com');
+  await ui.click('#ob-setup button:has-text("Next")');
+  await ui.waitForSelector('#ob-setup textarea');
+  const samples = await ui.$$('#ob-setup textarea');
+  await samples[0].fill('hey! you around thurs? i\'m buying coffee');
+  await samples[1].fill('ya that works, see u there');
+  await ui.click('#ob-setup button:has-text("Read my style")');
+  await ui.waitForSelector('#ob-setup .pill.yes');
+  const pills = await ui.$$eval('#ob-setup .pill.yes', (e) => e.map((x) => x.textContent));
+  ok(pills.includes('all lowercase') && pills.includes('no sign-off'), 'style read from samples: ' + pills.join(', '));
+  ok(await ui.$eval('#ob-setup select', (s) => s.value) === 'casual', 'lowercase writer gets casual as everyday tone');
+  await ui.waitForFunction(() => [...document.querySelectorAll('#ob-setup .draft')].length >= 3);
+  const casualDraft = await ui.$$eval('#ob-setup .draft', (d) => d.map((x) => x.textContent).find((t) => t.startsWith('hey')));
+  ok(casualDraft && casualDraft === casualDraft.toLowerCase(), 'casual preview is humanized lowercase: ' + JSON.stringify(casualDraft));
+  await ui.screenshot({ path: path.join(OUT, '2b-setup-voice.png'), fullPage: true });
+  await ui.click('#ob-setup button:has-text("Save voice")');
+  await ui.waitForSelector('#ob-setup input[type=file][accept=".vcf"]', { state: 'attached' });
+  await ui.setInputFiles('#ob-setup input[type=file][accept=".vcf"]', { name: 'contacts.vcf', mimeType: 'text/vcard',
+    buffer: Buffer.from('BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Riley Park\r\nORG:Kestrel Analytics\r\nUID:riley-1\r\nEND:VCARD\r\n') });
+  await ui.waitForFunction(() => /added|error/.test(document.getElementById('ob-setup').textContent));
+  ok(/1 added/.test(await ui.textContent('#ob-setup')), 'vCard import from onboarding');
+  await ui.screenshot({ path: path.join(OUT, '2c-setup-import.png') });
+  await ui.click('#ob-setup button:has-text("Done")');
+  await ui.waitForFunction(() => document.getElementById('onboard').hidden);
+  const voice = await api('/api/voice');
+  ok(voice.default_tone === 'casual' && voice.samples.length === 2, 'voice saved with samples');
+  ok((await api('/api/graph')).nodes.some((n) => n.is_you && n.name === 'Alex Morgan'), 'you are on the map');
 
   // 2. Extension options.
   console.log('extension');
@@ -172,6 +222,69 @@ async function api(p, opts = {}) {
   await ui.waitForFunction(() => /photo updated|failed/.test(document.getElementById('status').textContent));
   const after = (await api('/api/graph')).nodes.find((n) => n.name === 'Jane Doe').photo_image_id;
   ok(after && after !== before, 'photo replaced from the graph UI');
+
+  // 7. Page scan: schema.org JSON-LD and microdata, proposed works_at, nothing ticked by default.
+  console.log('scan');
+  await tab.goto(siteUrl + '/team');
+  const teamTab = await sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u).id, siteUrl + '/team');
+  const scanned = await sw.evaluate((id) => scanTab(id), teamTab);
+  const names = scanned.structured.map((x) => `${x.type}:${x.name}:${x.worksFor}`);
+  ok(names.includes('person:Dana Whitfield:Kestrel Analytics') && names.includes('person:Omar Haddad:Kestrel Analytics'),
+    'JSON-LD and microdata people found with employer: ' + names.join(' | '));
+  ok(scanned.structured.find((x) => x.name === 'Dana Whitfield').sameAs.length === 1, 'non-http sameAs links dropped');
+  await opt.evaluate((d) => chrome.storage.session.set({ draft: d }),
+    { url: siteUrl + '/team', title: 'Kestrel team', kind: 'page', text: scanned.text, scan: scanned.structured, images: [] });
+  const sc = await ctx.newPage(); watch(sc, 'scan');
+  await sc.setViewportSize({ width: 480, height: 900 });
+  await sc.goto(`chrome-extension://${extId}/capture.html?draft=1`);
+  await sc.waitForSelector('#entities .src');
+  const rows = await sc.$$eval('#entities .ent', (els) => els.map((r) => ({ name: r.querySelector('.name').value,
+    on: r.querySelector('input[type=checkbox]').checked, src: !!r.querySelector('.src') })));
+  ok(rows.filter((r) => r.src).length >= 3 && rows.every((r) => !r.on), 'scanned names listed, labelled, all unticked');
+  for (const row of await sc.$$('#entities .ent')) {
+    const n = await row.$eval('.name', (e) => e.value);
+    if (n === 'Dana Whitfield' || n === 'Kestrel Analytics') await (await row.$('input[type=checkbox]')).check();
+  }
+  await sc.waitForSelector('#proposed input:not([disabled])');
+  ok(await sc.$eval('#proposed', (p) => /Dana Whitfield → works_at → Kestrel Analytics/.test(p.textContent)), 'works_at proposed from page data');
+  await sc.screenshot({ path: path.join(OUT, '6-scan.png'), fullPage: true });
+  await sc.click('#save');
+  await sc.waitForFunction(() => /Saved|error/i.test(document.getElementById('msg').textContent), null, { timeout: 8000 }).catch(() => {});
+  const g2 = await api('/api/graph');
+  const id2 = Object.fromEntries(g2.nodes.map((n) => [n.name, n.id]));
+  ok(!id2['Omar Haddad'], 'unticked scan result not saved');
+  ok(g2.edges.some((e) => [e.source, e.target].includes(id2['Dana Whitfield']) && [e.source, e.target].includes(id2['Kestrel Analytics'])
+    && e.types.includes('works_at')), 'Dana works_at Kestrel saved');
+
+  // 8. Tabs and outreach in the graph UI.
+  console.log('tabs');
+  await ui.click('#refresh');
+  await ui.click('#tabs button[data-tab=agents]');
+  await ui.waitForSelector('#tab-agents pre.snip');
+  ok(/\/mcp/.test(await ui.textContent('#tab-agents')) && /tieline_dossier/.test(await ui.textContent('#tab-agents')), 'agents tab shows MCP endpoint and tools');
+  ok(!(await ui.textContent('#tab-agents')).includes(TOKEN), 'token not printed in the agents tab');
+  await ui.screenshot({ path: path.join(OUT, '7-agents.png') });
+  await ui.click('#tabs button[data-tab=watches]');
+  await ui.waitForSelector('#tab-watches .notice');
+  await ui.fill('#tab-watches input[placeholder^="https"]', 'https://example.com/feed.xml');
+  await ui.click('#tab-watches button:has-text("Add")');
+  await ui.waitForFunction(() => /example\.com\/feed\.xml/.test(document.getElementById('tab-watches').textContent));
+  ok(true, 'watch added from the UI (watches off: notice shown, nothing fetched)');
+  await ui.screenshot({ path: path.join(OUT, '8-watches.png') });
+  await ui.click('#tabs button[data-tab=updates]');
+  await ui.waitForSelector('#tab-updates p');
+  await ui.click('#tabs button[data-tab=map]');
+  await ui.fill('#search', 'Dana Whitfield'); await ui.press('#search', 'Enter');
+  await ui.waitForSelector('#detail button:has-text("Draft")');
+  await ui.click('#detail input[placeholder^="What do you want"]');  // blurs search: must not rebuild the panel
+  await ui.waitForTimeout(300);
+  await ui.fill('#detail input[placeholder^="What do you want"]', 'Would love your take on our Q3 plan.');
+  await ui.click('#detail button:has-text("Draft")');
+  await ui.waitForSelector('#detail .draft');
+  const drafted = await ui.textContent('#detail .draft');
+  ok(drafted.startsWith('Subject: Introduction from Alex Morgan') && /Dear Dana/.test(drafted), 'cold contact gets a formal draft');
+  ok(drafted.includes('Q3 plan') && !drafted.includes('20 minutes'), 'your goal replaces the default ask');
+  await ui.screenshot({ path: path.join(OUT, '9-outreach.png') });
 
   ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join('; ') : ''));
   console.log('screenshots in', OUT);
