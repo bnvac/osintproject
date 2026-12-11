@@ -32,3 +32,14 @@
   the API (not through a client) loses its EXIF orientation when stripped. No flake.lock committed.
   Landing page links assume the GitHub repo is public.
 <!-- MEMORY_UPDATE_END -->
+
+<!-- MEMORY_UPDATE_START -->
+### Update: 2026-12-11 (positioning)
+* **Decisions/Changes**: Landing page repositioned as "social intelligence for one" / "run your own intelligence
+  desk": analyst vocabulary (collect, corroborate, assess, rules of engagement) without surveillance claims.
+  Minimal monochrome design with one red accent, system fonts only, light and dark. Demo is playable: drag nodes,
+  pick a target, log a contact and see the route change. Footer states no government affiliation.
+* **Known Bugs/Gaps**: Data-ingest roadmap under discussion (own-data importers first: LinkedIn Connections.csv,
+  vCard, ICS, mail metadata; then schema.org JSON-LD at capture; then user-triggered SEC EDGAR lookups).
+  None built yet. Touch devices can tap nodes but not drag them.
+<!-- MEMORY_UPDATE_END -->

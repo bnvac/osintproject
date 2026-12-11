@@ -3,254 +3,268 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tieline beta</title>
-<meta name="claude:search" content="Landing page for Tieline, a private relationship map built from snippets and photos you clip in your browser. A live demo network on a dark night-map background lets you pick a person and see the warmest introduction path, followed by how it works, install steps for macOS, Windows, Linux and NixOS, privacy guardrails and beta notes. Also: personal CRM, network graph, Obsidian graph, startup landing page.">
-<meta name="description" content="Clip names, pages and photos from any site. Tieline turns them into a private map of who you know, with the source behind every link. Public beta, runs on your machine.">
+<title>Tieline</title>
+<meta name="claude:search" content="Landing page for Tieline, a beta social intelligence tool that turns what you read about people into a sourced map of your professional network. Visitors play with a live demo network: drag nodes, pick a person to see the warmest introduction route, and log a new contact to watch the map change. Minimal black and white design with one red accent, like an intelligence briefing.">
+<meta name="description" content="Tieline is social intelligence for one: a private, sourced map of who you know and the warmest way to reach anyone. Public beta.">
 <style>
-/* VOICE occasion: a product launch, confident but quiet; beta stated plainly
-   IDEA a night map of your network: the same graph the app draws, live, with the warm-intro route lit
-   PICTURE the interactive demo graph full-bleed behind the hero, a capture card dropping a new person in
-   COLOUR app night #0d1016 ground, ink #e8ebf2; person blue #6ea8fe leads, org amber #f2b84b, route coral #ff7a6b
-   TYPE system UI stack (no font requests: it is a privacy product) 700 display + 400 text
-   LAYOUT laptop: copy top-left over the map, capture card bottom-left, route control right; phone: title, map, controls */
-:root{color-scheme:dark;--bg:#0d1016;--panel:#151a23;--panel2:#1b2130;--line:#283042;--ink:#e8ebf2;--mute:#9aa3b8;--person:#6ea8fe;--org:#f2b84b;--place:#63c58a;--topic:#c38bf2;--route:#ff7a6b}
+:root{--bg:#fff;--ink:#0b0b0c;--mute:#5d6066;--line:#e3e3e1;--soft:#f6f6f5;--red:#d1271b;
+  --sans:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --mono:ui-monospace,"SF Mono","Cascadia Mono","JetBrains Mono",Menlo,Consolas,monospace;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0b0b0c;--ink:#f1f1ee;--mute:#9a9ca1;--line:#262729;--soft:#131315;--red:#ff5446;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0b0b0c;--ink:#f1f1ee;--mute:#9a9ca1;--line:#262729;--soft:#131315;--red:#ff5446;color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-html{scroll-padding-top:72px}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
-a{color:var(--person)}
-.wrap{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px)}
-nav{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
-nav .wrap{display:flex;align-items:center;gap:18px;min-height:60px;flex-wrap:wrap}
-.logo{display:flex;align-items:center;gap:9px;font-weight:700;font-size:18px;color:var(--ink);text-decoration:none}
-.beta{font-size:12px;font-weight:600;color:var(--bg);background:var(--person);border-radius:999px;padding:1px 9px}
-nav .links{display:flex;gap:18px;margin-left:auto;flex-wrap:wrap;align-items:center}
-nav .links a{color:var(--mute);text-decoration:none;font-size:15px}
-nav .links a:hover{color:var(--ink)}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:10px;font:inherit;font-weight:600;text-decoration:none;cursor:pointer;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
-.btn:hover{border-color:var(--mute)}
-.btn:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid var(--person);outline-offset:2px}
-.btn.go{background:var(--person);border-color:var(--person);color:#071021}
-.btn.go:hover{background:#8ab9ff}
-nav .btn{min-height:38px;padding:0 14px}
-.hero{position:relative;min-height:min(100svh - 61px,860px);display:grid;grid-template-columns:minmax(0,1fr);overflow:hidden;border-bottom:1px solid var(--line)}
-.hero canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
-.hero .wrap{position:relative;width:100%;display:grid;grid-template-columns:minmax(0,520px) minmax(0,1fr) minmax(0,300px);grid-template-rows:auto 1fr auto;gap:24px;padding-top:clamp(36px,6vw,80px);padding-bottom:28px;pointer-events:none}
-.hero .wrap>*{pointer-events:auto}
-.copy{grid-column:1;grid-row:1}
-h1{font-size:clamp(38px,5.2vw,60px);line-height:1.04;letter-spacing:-.025em;margin:0 0 16px;text-wrap:balance}
-.lede{font-size:clamp(17px,1.6vw,19px);color:#c9cfdd;margin:0 0 24px;max-width:34em}
-.ctas{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.fine{font-size:14px;color:var(--mute);margin:14px 0 0}
-.card{background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--line);border-radius:14px;padding:16px;backdrop-filter:blur(6px)}
-.clip{grid-column:1;grid-row:3;max-width:420px;align-self:end}
-.clip .bar{display:flex;gap:6px;margin-bottom:10px}
-.clip .bar i{width:9px;height:9px;border-radius:50%;background:var(--line)}
-.clip .url{font-size:13px;color:var(--mute);margin-left:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.clip p{margin:0;font-size:15px;color:#c9cfdd}
-.clip mark{background:transparent;color:inherit;border-radius:3px;transition:background .3s}
-.clip.sel mark{background:color-mix(in srgb,var(--person) 40%,transparent)}
-.menu{margin-top:10px;font-size:14px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:4px;opacity:0;transform:translateY(-4px);transition:.25s}
-.clip.menuon .menu{opacity:1;transform:none}
-.menu div{padding:5px 8px;border-radius:5px;color:var(--mute)}
-.menu .hit{color:var(--ink);background:var(--panel2)}
-.clip .done{font-size:14px;color:var(--place);margin-top:8px;min-height:22px}
-.route{grid-column:3;grid-row:1 / span 3;align-self:end}
-.route h2{font-size:17px;margin:0 0 4px}
-.route label{display:block;font-size:14px;color:var(--mute);margin-bottom:6px}
-.route select{width:100%;min-height:44px;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:0 10px}
-.route ol{margin:12px 0 0;padding:0;list-style:none;display:grid;gap:6px}
-.route li{display:flex;align-items:center;gap:8px;font-size:15px}
-.route li .via{color:var(--mute);font-size:13px;margin-left:auto;white-space:nowrap}
-.route .dot{width:10px;height:10px;border-radius:50%;flex:none}
-.route .note{font-size:13px;color:var(--mute);margin:10px 0 0}
-.band{padding:clamp(48px,7vw,96px) 0;border-bottom:1px solid var(--line)}
-.band h2{font-size:clamp(30px,3.6vw,42px);line-height:1.08;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
-.band .sub{color:var(--mute);font-size:17px;max-width:40em;margin:0 0 36px}
-.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
-.step svg{width:100%;height:auto;display:block;border-radius:12px;background:var(--panel);border:1px solid var(--line);margin-bottom:14px}
-.step h3{font-size:19px;margin:0 0 6px}
-.step p{margin:0;color:#c9cfdd}
-.feat{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;border-top:1px solid var(--line)}
-.feat div{padding:22px 22px 24px 0;border-bottom:1px solid var(--line)}
-.feat h3{font-size:17px;margin:0 0 6px;display:flex;align-items:center;gap:8px}
-.feat p{margin:0;color:var(--mute);font-size:15px}
-.k{width:10px;height:10px;border-radius:3px;flex:none}
-.start{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:clamp(24px,4vw,56px);align-items:start}
-.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
-.tabs button{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--mute);font:inherit;cursor:pointer}
-.tabs button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+html{scroll-padding-top:72px;scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--sans);overflow-x:clip;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+h1,h2,h3{margin:0;font-weight:600;letter-spacing:-0.025em}
+h1{font-size:clamp(38px,5.4vw,64px);line-height:1.02}
+h2{font-size:clamp(28px,3.4vw,42px);line-height:1.06}
+h3{font-size:18px;letter-spacing:-0.01em}
+p{margin:0}
+code,.num{font-family:var(--mono);font-size:14px}
+code{overflow-wrap:anywhere}
+.in{max-width:1180px;margin:0 auto}
+.band{padding:clamp(56px,8vw,120px) max(5vw,16px);border-top:1px solid var(--line)}
+.lede{font-size:clamp(17px,1.5vw,19px);color:var(--mute);max-width:36em}
+.note{font-size:14px;color:var(--mute)}
+:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+
+.top{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:0 max(5vw,16px)}
+.top .in{display:flex;align-items:center;gap:20px;min-height:60px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:600;font-size:17px;text-decoration:none;letter-spacing:-0.01em}
+.tag{font-size:13px;font-weight:500;color:var(--red);border:1px solid var(--red);border-radius:2px;padding:0 6px;line-height:20px}
+.top nav{margin-left:auto;display:flex;align-items:center;gap:22px}
+.top nav a{text-decoration:none;font-size:15px;color:var(--mute)}
+.top nav a:hover{color:var(--ink)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border:1px solid var(--ink);border-radius:2px;background:transparent;color:var(--ink);font:600 15px var(--sans);text-decoration:none;cursor:pointer}
+.btn.go{background:var(--ink);color:var(--bg)}
+.btn:hover{opacity:.86}
+.top nav .btn{color:var(--bg);min-height:38px;padding:0 14px}
+
+.hero{border-top:0;padding-top:clamp(32px,5vw,64px)}
+.hero .copy{padding-top:clamp(0px,3vw,40px)}
+.hero .in{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(32px,5vw,72px);align-items:start}
+.copy{display:grid;gap:22px}
+.cta{display:flex;gap:10px;flex-wrap:wrap}
+.board{border:1px solid var(--line);background:var(--bg)}
+.bhead{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--line);font-size:14px;color:var(--mute)}
+#map{display:block;width:100%;height:clamp(280px,30vw,380px);touch-action:pan-y;user-select:none}
+.brief,.log{padding:16px;border-top:1px solid var(--line)}
+.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+label{font-size:14px;color:var(--mute)}
+select,input{font:16px var(--sans);color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:2px;min-height:44px;padding:0 12px}
+select:hover,input:hover{border-color:var(--mute)}
+#target{flex:1 1 180px}
+#path{list-style:none;margin:12px 0 8px;padding:0 0 0 14px;border-left:2px solid var(--red)}
+#path li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:12px;align-items:baseline;padding:2px 0;font-size:15px}
+#path .rel{color:var(--mute);font-size:14px}
+#path .num{color:var(--mute);width:3ch;text-align:right}
+.log .row input{flex:1 1 150px}
+.log .row select{flex:0 1 150px}
+#logged{margin-top:10px;min-height:1.6em}
+.foot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.linkish{border:0;background:none;padding:0;min-height:44px;font:14px var(--sans);color:var(--mute);text-decoration:underline;cursor:pointer}
+
+.head{display:grid;gap:14px;max-width:40em;margin-bottom:clamp(32px,4vw,56px)}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(24px,4vw,56px)}
+.three div{display:grid;gap:10px;align-content:start;padding-top:18px;border-top:1px solid var(--ink)}
+.three p,.list p{color:var(--mute)}
+.split{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(32px,5vw,72px);align-items:start}
+.dossier{border:1px solid var(--line);background:var(--soft)}
+.dossier header{padding:20px;border-bottom:1px solid var(--line);display:grid;gap:4px}
+.dossier header b{font-size:22px;font-weight:600;letter-spacing:-0.02em}
+.dossier section{padding:16px 20px;border-bottom:1px solid var(--line)}
+.dossier section:last-child{border-bottom:0}
+.dossier h4{margin:0 0 8px;font-size:14px;font-weight:500;color:var(--mute)}
+.dossier ul{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.dossier li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;font-size:15px}
+.dossier li span:last-child{color:var(--mute)}
+.dossier .src li{grid-template-columns:minmax(0,1fr);gap:2px}
+.list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 clamp(24px,3vw,40px)}
+.list div{padding:18px 0;border-bottom:1px solid var(--line);display:grid;gap:6px}
+
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px;flex-wrap:wrap}
+.tabs button{border:0;background:none;font:500 15px var(--sans);color:var(--mute);min-height:44px;padding:0 12px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--ink)}
 .cmds{display:grid;gap:10px}
-.cmd{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;background:#090b10;border:1px solid var(--line);border-radius:10px;padding:10px 10px 10px 14px}
-.cmd .what{grid-column:1 / -1;font-size:13px;color:var(--mute)}
-.cmd code{font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#dfe6ff;overflow-wrap:anywhere}
-.cmd button{min-height:34px;padding:0 10px;border-radius:7px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:inherit;font-size:13px;cursor:pointer}
-.checks{margin:0;padding:0;list-style:none;display:grid;gap:12px}
-.checks li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px}
-.checks b{display:block}
-.checks span{color:var(--mute);font-size:15px}
-.tick{width:22px;height:22px;border-radius:50%;border:1.5px solid var(--place);display:grid;place-items:center;color:var(--place);font-size:13px;margin-top:2px}
-.no{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 40px;margin:0;padding:0;list-style:none}
-.no li{padding-left:22px;position:relative;color:#c9cfdd}
-.no li::before{content:"";position:absolute;left:0;top:.62em;width:12px;height:2px;background:var(--route)}
-.betaband{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,56px)}
-.betaband ul{margin:0;padding-left:18px;color:#c9cfdd}
-.betaband li{margin-bottom:6px}
-.closing{text-align:left;display:flex;flex-wrap:wrap;gap:20px;align-items:center;justify-content:space-between}
-.closing h2{margin:0}
-footer{padding:28px 0 40px;color:var(--mute);font-size:14px}
-footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
-@media(max-width:1000px){.hero .wrap{grid-template-columns:minmax(0,1fr) minmax(0,300px)}.route{grid-column:2}}
-@media(max-width:760px){
-  .hero{min-height:0;display:flex;flex-direction:column}
-  .hero .wrap{display:contents}
-  .copy{order:1;padding:32px max(5vw,16px) 8px}
-  .hero canvas{position:relative;height:360px;order:2}
-  .clip{display:none}
-  .route{order:3;margin:0 max(5vw,16px) 28px}
-  .steps,.feat,.start,.betaband,.no{grid-template-columns:minmax(0,1fr)}
-  nav .links a.hide{display:none}
+.cmd{border:1px solid var(--line);padding:10px 12px 10px 16px;display:grid;gap:4px}
+.cmd .what{font-size:13px;color:var(--mute)}
+.cmd .line{display:flex;align-items:center;gap:12px;justify-content:space-between}
+.cmd button{border:1px solid var(--line);background:var(--bg);color:var(--ink);font:13px var(--sans);min-height:36px;min-width:64px;border-radius:2px;cursor:pointer}
+.steps{margin:0;padding:0 0 0 1.2em;display:grid;gap:18px}
+.steps li::marker{color:var(--mute)}
+.steps b{display:block;font-weight:600}
+.steps span{color:var(--mute)}
+
+.rules{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 clamp(24px,3vw,40px)}
+.rules li{padding:16px 0 16px 26px;border-bottom:1px solid var(--line);position:relative}
+.rules li::before{content:"";position:absolute;left:0;top:27px;width:12px;height:2px;background:var(--red)}
+.beta{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(32px,5vw,72px)}
+.beta ul{margin:0;padding-left:1.1em;display:grid;gap:10px;color:var(--mute)}
+.close .in{display:flex;justify-content:space-between;align-items:end;gap:24px;flex-wrap:wrap}
+footer{border-top:1px solid var(--line);padding:28px max(5vw,16px) 40px;color:var(--mute);font-size:14px}
+footer .in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+
+@media(max-width:900px){
+  .hero .in,.split,.beta{grid-template-columns:minmax(0,1fr)}
+  .three,.list,.rules{grid-template-columns:minmax(0,1fr)}
 }
-@media(max-width:420px){nav .links a:not(.btn){display:none}nav .wrap{flex-wrap:nowrap}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media(max-width:640px){.top nav a:not(.btn){display:none}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
 <body>
-<nav><div class="wrap">
-  <a class="logo" href="#top"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><path d="M6 18 13 7l7 11" fill="none" stroke="#6ea8fe" stroke-width="2"/><circle cx="6" cy="18" r="4" fill="#6ea8fe"/><circle cx="13" cy="7" r="4" fill="#f2b84b"/><circle cx="20" cy="18" r="4" fill="#63c58a"/></svg>Tieline <span class="beta">Beta</span></a>
-  <div class="links">
-    <a class="hide" href="#how">How it works</a>
-    <a class="hide" href="#privacy">Privacy</a>
+
+<header class="top"><div class="in">
+  <a class="logo" href="#top" aria-label="Tieline home"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M4 17 11 5l7 12" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="4" cy="17" r="3" fill="currentColor"/><circle cx="11" cy="5" r="3" fill="var(--red)"/><circle cx="18" cy="17" r="3" fill="currentColor"/></svg>Tieline <span class="tag">Beta</span></a>
+  <nav aria-label="Main">
+    <a href="#method">Method</a>
+    <a href="#rules">Rules</a>
     <a href="https://github.com/bnvac/osintproject">GitHub</a>
     <a class="btn go" href="#start">Get the beta</a>
-  </div>
-</div></nav>
+  </nav>
+</div></header>
 
-<header class="hero" id="top">
-  <canvas id="map" aria-label="Demo network graph: pick a person to see the warmest introduction path"></canvas>
-  <div class="wrap">
-    <div class="copy">
-      <h1>Map who you know, from what you read.</h1>
-      <p class="lede">Clip a name, a page or a photo from any site. Tieline turns it into a private map of your network, scores every tie and shows you the warmest way in. Every link keeps its source.</p>
-      <div class="ctas">
-        <a class="btn go" href="#start">Get the beta</a>
-        <a class="btn" href="#how">See how it works</a>
-      </div>
-      <p class="fine">Public beta · runs on your own machine · macOS, Windows, Linux</p>
-    </div>
-    <div class="card clip" id="clip" aria-hidden="true">
-      <div class="bar"><i></i><i></i><i></i><span class="url">example.com/blog/field-robotics-panel</span></div>
-      <p>Panel recap: <mark>Ava Lindqvist</mark> of Brightline Capital and Priya Raman debated how field robotics gets funded.</p>
-      <div class="menu"><div>Copy</div><div class="hit">Capture selection to Tieline</div><div>Search the web</div></div>
-      <div class="done" id="done"></div>
-    </div>
-    <div class="card route">
-      <h2>Who can introduce you?</h2>
-      <label for="target">Pick someone in this demo network</label>
-      <select id="target"></select>
+<main id="top">
+<section class="band hero"><div class="in">
+  <div class="copy">
+    <h1>Run your own intelligence desk.</h1>
+    <p class="lede">Tieline is social intelligence for one. Clip what you read about the people in your working life, and it builds a sourced map of who knows whom, how strong each tie is, and the warmest way to reach anyone.</p>
+    <div class="cta"><a class="btn go" href="#start">Get the beta</a><a class="btn" href="#method">See the method</a></div>
+    <p class="note">Public beta · runs on your own machine · macOS, Windows, Linux</p>
+  </div>
+
+  <div class="board" aria-label="Interactive demo">
+    <div class="bhead"><span>Live demo: drag, pick a target, log a contact</span><span class="num" id="count"></span></div>
+    <canvas id="map" aria-label="Demo network graph. Choose a person below to see the warmest introduction route."></canvas>
+    <div class="brief">
+      <div class="row"><label for="target">Route to</label><select id="target"></select></div>
       <ol id="path"></ol>
-      <p class="note">The route follows your strongest, most recent ties. All names are sample data.</p>
+      <p class="note" id="assess"></p>
     </div>
-  </div>
-</header>
-
-<section class="band" id="how"><div class="wrap">
-  <h2>Three moves, then it compounds.</h2>
-  <p class="sub">No crawling and no imports to babysit. You capture what you actually read; the map grows from it.</p>
-  <div class="steps">
-    <div class="step">
-      <svg viewBox="0 0 320 180" role="img" aria-label="A browser page with a highlighted name and a capture menu"><rect x="20" y="22" width="280" height="136" rx="10" fill="#0d1016" stroke="#283042"/><circle cx="36" cy="36" r="3.5" fill="#283042"/><circle cx="48" cy="36" r="3.5" fill="#283042"/><circle cx="60" cy="36" r="3.5" fill="#283042"/><rect x="36" y="56" width="200" height="8" rx="4" fill="#283042"/><rect x="36" y="74" width="62" height="10" rx="3" fill="#6ea8fe" opacity=".45"/><rect x="104" y="75" width="150" height="8" rx="4" fill="#283042"/><rect x="36" y="92" width="180" height="8" rx="4" fill="#283042"/><rect x="120" y="96" width="160" height="50" rx="8" fill="#151a23" stroke="#283042"/><rect x="128" y="104" width="144" height="16" rx="4" fill="#1b2130"/><text x="136" y="116" fill="#e8ebf2" font-size="10" font-family="system-ui">Capture selection to Tieline</text><text x="136" y="136" fill="#9aa3b8" font-size="10" font-family="system-ui">Capture image to Tieline</text></svg>
-      <h3>Clip</h3>
-      <p>Select text, right-click a photo, or grab the whole page. Paste or drop images straight into the capture window.</p>
-    </div>
-    <div class="step">
-      <svg viewBox="0 0 320 180" role="img" aria-label="Suggested names with checkboxes and a works at connection"><rect x="20" y="22" width="280" height="136" rx="10" fill="#0d1016" stroke="#283042"/><g font-family="system-ui" font-size="11"><rect x="36" y="38" width="12" height="12" rx="3" fill="#6ea8fe"/><text x="56" y="48" fill="#e8ebf2">Ava Lindqvist</text><text x="230" y="48" fill="#9aa3b8">person</text><rect x="36" y="60" width="12" height="12" rx="3" fill="#6ea8fe"/><text x="56" y="70" fill="#e8ebf2">Brightline Capital LLC</text><text x="230" y="70" fill="#9aa3b8">org</text><rect x="36.5" y="82.5" width="11" height="11" rx="3" fill="none" stroke="#283042"/><text x="56" y="92" fill="#9aa3b8">Field Robotics</text><text x="230" y="92" fill="#9aa3b8">topic</text><rect x="36" y="110" width="248" height="30" rx="7" fill="#151a23" stroke="#283042"/><text x="48" y="129" fill="#e8ebf2">Ava → works_at → Brightline</text></g><circle cx="270" cy="125" r="6" fill="#63c58a"/></svg>
-      <h3>Confirm</h3>
-      <p>Tieline suggests the people and companies it spots. You tick the ones that matter and say how they connect.</p>
-    </div>
-    <div class="step">
-      <svg viewBox="0 0 320 180" role="img" aria-label="A small network with a highlighted route"><rect x="20" y="22" width="280" height="136" rx="10" fill="#0d1016" stroke="#283042"/><g stroke="#3a4358" stroke-width="2"><line x1="60" y1="120" x2="120" y2="70"/><line x1="120" y1="70" x2="200" y2="96"/><line x1="200" y1="96" x2="262" y2="56"/><line x1="120" y1="70" x2="170" y2="138"/><line x1="200" y1="96" x2="250" y2="134"/></g><g stroke="#ff7a6b" stroke-width="3"><line x1="60" y1="120" x2="120" y2="70"/><line x1="120" y1="70" x2="200" y2="96"/><line x1="200" y1="96" x2="262" y2="56"/></g><circle cx="60" cy="120" r="11" fill="#e8ebf2"/><circle cx="120" cy="70" r="9" fill="#6ea8fe"/><circle cx="200" cy="96" r="9" fill="#f2b84b"/><circle cx="262" cy="56" r="9" fill="#6ea8fe"/><circle cx="170" cy="138" r="7" fill="#63c58a"/><circle cx="250" cy="134" r="7" fill="#c38bf2"/></svg>
-      <h3>See the way in</h3>
-      <p>Explore the live map, open any person to see every source and photo, and find the warmest introduction path.</p>
-    </div>
+    <form class="log" id="log" autocomplete="off">
+      <div class="row">
+        <input id="who" name="who" maxlength="40" placeholder="Someone you met" aria-label="Name">
+        <select id="rel" aria-label="Relation"><option>works at</option><option>founded</option><option>advises</option><option>invested in</option><option>board</option></select>
+        <input id="org" name="org" maxlength="40" placeholder="Organization" list="orgs" aria-label="Organization">
+        <datalist id="orgs"></datalist>
+        <button class="btn go" type="submit">Log it</button>
+      </div>
+      <p class="note" id="logged" aria-live="polite">Try a name at Kestrel Robotics and watch the route to Theo Okafor change.</p>
+      <div class="foot"><span class="note">Sample network, fictional names. Nothing you type leaves this page.</span><button class="linkish" type="button" id="reset">Reset demo</button></div>
+    </form>
   </div>
 </div></section>
 
-<section class="band"><div class="wrap">
-  <h2>Built for people you actually work with.</h2>
-  <p class="sub">Everything in the beta today.</p>
-  <div class="feat">
-    <div><h3><span class="k" style="background:var(--person)"></span>Photos that behave</h3><p>Headshots, business cards, screenshots. Location and camera metadata are stripped before anything is stored.</p></div>
-    <div><h3><span class="k" style="background:var(--route)"></span>Warm-intro routes</h3><p>Ties are scored: declared links outweigh co-mentions, and old evidence fades, so routes favour who you know now.</p></div>
-    <div><h3><span class="k" style="background:var(--topic)"></span>Obsidian vault export</h3><p>One note per person and company, wikilinked, with photos embedded. Obsidian's graph becomes your map.</p></div>
-    <div><h3><span class="k" style="background:var(--org)"></span>Source on every fact</h3><p>Each connection keeps the page and date it came from. No mystery data, no guessed links.</p></div>
-    <div><h3><span class="k" style="background:var(--place)"></span>Forget in one click</h3><p>Remove a person and everything only about them. Set a retention window and old captures age out.</p></div>
-    <div><h3><span class="k" style="background:var(--mute)"></span>Yours, offline</h3><p>A small local server and a SQLite file. No account, no cloud, no telemetry. Python standard library only.</p></div>
+<section class="band" id="method"><div class="in">
+  <div class="head"><h2>Tradecraft, pointed at your own network.</h2><p class="lede">The analyst's discipline of collect, corroborate, assess, without the surveillance. You only work with what you chose to read.</p></div>
+  <div class="three">
+    <div><h3>Collect</h3><p>Right-click a name, a page or a photo on any site. The source URL and time are attached to everything you clip.</p></div>
+    <div><h3>Corroborate</h3><p>Tieline proposes the people and organizations in the clip. You confirm each one and say how they connect. Nothing is guessed for you.</p></div>
+    <div><h3>Assess</h3><p>Ties are scored by evidence and fade as it ages. Ask for the warmest route to anyone and see every source behind it.</p></div>
   </div>
 </div></section>
 
-<section class="band" id="start"><div class="wrap start">
+<section class="band"><div class="in split">
+  <article class="dossier" aria-label="Sample dossier">
+    <header><span class="note">Person · sample</span><b>Maya Chen</b><span class="note">Northwind Labs · last evidence 3 Dec 2026</span></header>
+    <section><h4>Ties</h4><ul>
+      <li><span>You · knows</span><span class="num">5.0</span></li>
+      <li><span>Northwind Labs · works at</span><span class="num">4.0</span></li>
+      <li><span>Lucas Ferreira · knows</span><span class="num">3.0</span></li>
+      <li><span>Boston · met at</span><span class="num">1.0</span></li>
+    </ul></section>
+    <section class="src"><h4>Sources</h4><ul>
+      <li><q>Maya Chen leads partnerships at Northwind Labs.</q><span class="note">example.com/team · clipped 3 Dec 2026</span></li>
+      <li><q>Panel photo, Boston robotics dinner.</q><span class="note">example.org/events · photo, location data stripped · 14 Oct 2026</span></li>
+      <li><q>Offered an intro to Lucas.</q><span class="note">Your note · 2 Nov 2026</span></li>
+    </ul></section>
+  </article>
   <div>
-    <h2>Running in about two minutes.</h2>
-    <p class="sub" style="margin-bottom:24px">Needs Python 3.11 or newer and Chrome, Edge, Brave or Firefox.</p>
-    <ol class="checks">
-      <li><span class="tick">1</span><div><b>Install and start it</b><span>Commands for your system are on the right.</span></div></li>
-      <li><span class="tick">2</span><div><b>Open the map</b><span>Visit 127.0.0.1:8765, paste the token, and press <i>Try it with sample data</i> to look around.</span></div></li>
-      <li><span class="tick">3</span><div><b>Add the extension</b><span>Download the repo, then load the <code>extension</code> folder: chrome://extensions → Developer mode → Load unpacked. In Firefox use about:debugging.</span></div></li>
-      <li><span class="tick">4</span><div><b>Clip your first person</b><span>Select a name on any page, right-click, Capture selection to Tieline.</span></div></li>
+    <div class="head"><h2>Everything in the beta.</h2></div>
+    <div class="list">
+      <div><h3>Sourced dossiers</h3><p>One profile per person and organization. Every fact links to where you found it.</p></div>
+      <div><h3>Tie scoring</h3><p>Declared links outweigh co-mentions. Old evidence decays on a 180-day half-life.</p></div>
+      <div><h3>Route finding</h3><p>The strongest chain of introductions between you and anyone on the map.</p></div>
+      <div><h3>Photos</h3><p>Headshots, business cards, screenshots. GPS and camera data are stripped on arrival.</p></div>
+      <div><h3>Obsidian export</h3><p>One linked note per entity, so your vault's graph view becomes the map.</p></div>
+      <div><h3>Local and private</h3><p>A small server and a SQLite file on your machine. No account, no cloud, no telemetry.</p></div>
+    </div>
+  </div>
+</div></section>
+
+<section class="band" id="start"><div class="in split">
+  <div>
+    <div class="head"><h2>Running in two minutes.</h2><p class="lede">Needs Python 3.11 or newer and Chrome, Edge, Brave or Firefox.</p></div>
+    <ol class="steps">
+      <li><b>Install and start</b><span>Commands for your system are alongside.</span></li>
+      <li><b>Open the desk</b><span>Visit 127.0.0.1:8765, paste the token, and load the sample network to look around.</span></li>
+      <li><b>Add the extension</b><span>Load the repo's <code>extension</code> folder unpacked: chrome://extensions in Chrome, about:debugging in Firefox.</span></li>
+      <li><b>Clip your first person</b><span>Select a name on any page, right-click, Capture selection to Tieline.</span></li>
     </ol>
   </div>
   <div>
-    <div class="tabs" role="tablist" id="tabs"></div>
+    <div class="tabs" id="tabs" role="tablist" aria-label="Operating system"></div>
     <div class="cmds" id="cmds"></div>
   </div>
 </div></section>
 
-<section class="band" id="privacy"><div class="wrap">
-  <h2>What Tieline will not do.</h2>
-  <p class="sub">Guardrails are part of the product, not settings you have to find.</p>
-  <ul class="no">
-    <li>Crawl sites or collect anything you did not click on.</li>
-    <li>Send your data anywhere. The server listens on this machine only, behind a token.</li>
-    <li>Keep ID numbers or card numbers. They are redacted before storage.</li>
-    <li>Quietly file health, religion, politics or similar details. Those are flagged, kept out of exports, or blocked if you choose.</li>
-    <li>Keep the GPS location hidden in a phone photo.</li>
-    <li>Guess who someone is. You confirm every person a clip is about.</li>
+<section class="band" id="rules"><div class="in">
+  <div class="head"><h2>Rules of engagement.</h2><p class="lede">Built into the product, not settings you have to find. This is a desk for people you actually deal with, not a tool for watching strangers.</p></div>
+  <ul class="rules">
+    <li>Collects only what you click. No crawlers, no background scraping.</li>
+    <li>No face recognition, people-search brokers or breach data.</li>
+    <li>ID and card numbers are redacted before anything is stored.</li>
+    <li>Health, religion, politics and similar details are flagged and kept out of exports, or blocked outright.</li>
+    <li>GPS and camera data are stripped from every photo.</li>
+    <li>Forget anyone completely in one command, and set a retention window for the rest.</li>
   </ul>
 </div></section>
 
-<section class="band"><div class="wrap betaband">
-  <div>
-    <h2>It's a beta. Here's what that means.</h2>
-    <p class="sub" style="margin:0">The core is covered by automated tests and an end-to-end browser run. Some edges are rough, and the data format may still change; upgrades migrate your data automatically.</p>
-  </div>
-  <div>
-    <ul>
-      <li>Name suggestions use patterns, not AI, so you will untick a few.</li>
-      <li>The extension installs as an unpacked developer extension for now.</li>
-      <li>Safari is not supported yet.</li>
-      <li>iPhone HEIC photos work where your browser can display them; otherwise save them as JPEG.</li>
-    </ul>
-    <p style="margin:16px 0 0">Found something? <a href="https://github.com/bnvac/osintproject/issues">Open an issue on GitHub</a>.</p>
-  </div>
+<section class="band"><div class="in beta">
+  <div class="head" style="margin:0"><h2>It's a beta.</h2><p class="lede">The core is covered by automated tests. Some edges are rough, and the data format may still change; upgrades migrate your data.</p></div>
+  <ul>
+    <li>Name suggestions use patterns, not AI, so expect to untick a few.</li>
+    <li>The extension installs unpacked for now; store listings come later.</li>
+    <li>Safari and mobile browsers are not supported yet.</li>
+    <li>iPhone HEIC photos work where your browser can open them; otherwise save as JPEG.</li>
+    <li>Found something? <a href="https://github.com/bnvac/osintproject/issues">Open an issue on GitHub</a>.</li>
+  </ul>
 </div></section>
 
-<section class="band" style="border-bottom:0"><div class="wrap closing">
-  <h2>You already read about the people who matter.<br>Give them a map.</h2>
+<section class="band close"><div class="in">
+  <h2>Build your own desk.</h2>
   <a class="btn go" href="#start">Get the beta</a>
 </div></section>
+</main>
 
-<footer><div class="wrap">
-  <span>Tieline <span class="beta">Beta</span> · code and issues on <a href="https://github.com/bnvac/osintproject">GitHub</a></span>
-  <span>Names in the demo are fictional.</span>
+<footer><div class="in">
+  <span>Tieline · public beta · <a href="https://github.com/bnvac/osintproject">GitHub</a></span>
+  <span>An independent project, not affiliated with any government agency.</span>
 </div></footer>
 
 <script>
 {
-const C = { person: "#6ea8fe", org: "#f2b84b", place: "#63c58a", topic: "#c38bf2", you: "#e8ebf2", route: "#ff7a6b" };
+const $ = (id) => document.getElementById(id);
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const SANS = getComputedStyle(document.body).fontFamily;
+
+// Resolved theme colours for the canvas.
+const P = {}, probes = {};
+for (const k of ["ink", "mute", "line", "red", "bg"]) {
+  const s = document.createElement("span"); s.hidden = true; s.style.color = `var(--${k})`; document.body.append(s); probes[k] = s;
+}
+function colours() { for (const k in probes) P[k] = getComputedStyle(probes[k]).color; }
+colours();
+const themeWatch = new MutationObserver(colours);
+themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", colours);
+
+// Sample network (fictional).
 const N = [
   ["You", "you"], ["Maya Chen", "person"], ["Hannah Becker", "person"], ["Lucas Ferreira", "person"], ["Theo Okafor", "person"],
-  ["Sam Rivera", "person"], ["Priya Raman", "person"], ["Northwind Labs", "org"], ["Kestrel Robotics", "org"],
-  ["Harbor & Pine", "org"], ["Brightline Capital", "org"], ["Boston", "place"], ["Field Robotics", "topic"], ["Ava Lindqvist", "person"],
+  ["Sam Rivera", "person"], ["Priya Raman", "person"], ["Ava Lindqvist", "person"], ["Northwind Labs", "org"], ["Kestrel Robotics", "org"],
+  ["Harbor & Pine", "org"], ["Brightline Capital", "org"], ["Boston", "place"], ["Field Robotics", "topic"],
 ];
 const E = [
   ["You", "Maya Chen", "knows", 5], ["You", "Hannah Becker", "knows", 3], ["Maya Chen", "Northwind Labs", "works at", 4],
@@ -261,187 +275,227 @@ const E = [
   ["Lucas Ferreira", "Field Robotics", "topic", 1], ["Ava Lindqvist", "Brightline Capital", "works at", 4],
   ["Ava Lindqvist", "Priya Raman", "knows", 2], ["Ava Lindqvist", "Field Robotics", "topic", 1], ["You", "Ava Lindqvist", "met", 1.5],
 ];
-const LATE = "Ava Lindqvist"; // arrives through the capture animation
-const canvas = document.getElementById("map"), ctx = canvas.getContext("2d");
-const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const nodes = N.map(([name, kind], i) => ({ name, kind, x: Math.cos(i * 2.4) * 160, y: Math.sin(i * 2.4) * 120, vx: 0, vy: 0,
-  on: name !== LATE, pop: 0, pic: kind === "person" ? avatar(name) : null }));
-const by = Object.fromEntries(nodes.map((n) => [n.name, n]));
-const edges = E.map(([a, b, t, w]) => ({ a: by[a], b: by[b], t, w }));
-let route = [], alpha = 1, W = 0, H = 0, hover = null;
+const MAX = 60, DEFAULT = "Theo Okafor";
+let nodes = [], edges = [], index = new Map(), route = [];
+let W = 0, H = 0, alpha = 1, hover = null, drag = null;
+const get = (name) => index.get(name.toLowerCase());
 
-function hash(s) { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
-function avatar(name) {
-  const h = hash(name), cv = document.createElement("canvas"); cv.width = cv.height = 5;
-  const g = cv.getContext("2d"), fg = ["#6ea8fe", "#f2b84b", "#63c58a", "#c38bf2", "#ff8585", "#5eccd6"][h % 6];
-  g.fillStyle = "#171b24"; g.fillRect(0, 0, 5, 5); g.fillStyle = fg;
-  for (let y = 0; y < 5; y++) for (let x = 0; x < 3; x++) if ((h >> (y * 3 + x + 3)) & 1) { g.fillRect(x, y, 1, 1); g.fillRect(4 - x, y, 1, 1); }
-  return cv;
+function addNode(name, kind, near) {
+  const have = get(name); if (have) return have;
+  const i = nodes.length, a = near || { x: 0, y: 0 }, spread = near ? 40 : 150;
+  const n = { name, kind, x: a.x + Math.cos(i * 2.4) * spread, y: a.y + Math.sin(i * 2.4) * spread * 0.75, vx: 0, vy: 0, pop: near ? 0 : 1 };
+  nodes.push(n); index.set(name.toLowerCase(), n); return n;
 }
-function live() { return edges.filter((e) => e.a.on && e.b.on); }
+function link(a, b, t, w) {
+  if (a === b || edges.some((e) => (e.a === a && e.b === b) || (e.a === b && e.b === a))) return;
+  edges.push({ a, b, t, w });
+}
+function build() {
+  nodes = []; edges = []; index = new Map();
+  for (const [name, kind] of N) addNode(name, kind);
+  for (const [a, b, t, w] of E) link(get(a), get(b), t, w);
+}
+
+// Warmest route: Dijkstra with cost 1/strength, as in the app.
 function strongest(from, to) {
-  const dist = new Map([[from, 0]]), prev = new Map(), todo = new Set(nodes.filter((n) => n.on));
+  if (!from || !to) return [];
+  const dist = new Map([[from, 0]]), prev = new Map(), todo = new Set(nodes);
   while (todo.size) {
     let u = null; for (const n of todo) if (dist.has(n) && (u === null || dist.get(n) < dist.get(u))) u = n;
-    if (!u) break; todo.delete(u); if (u === to) break;
-    for (const e of live()) { const v = e.a === u ? e.b : e.b === u ? e.a : null; if (!v || !todo.has(v)) continue;
-      const d = dist.get(u) + 1 / e.w; if (d < (dist.get(v) ?? Infinity)) { dist.set(v, d); prev.set(v, [u, e]); } }
+    if (!u || u === to) break; todo.delete(u);
+    for (const e of edges) {
+      const v = e.a === u ? e.b : e.b === u ? e.a : null; if (!v || !todo.has(v)) continue;
+      const d = dist.get(u) + 1 / e.w; if (d < (dist.get(v) ?? Infinity)) { dist.set(v, d); prev.set(v, [u, e]); }
+    }
   }
   if (!prev.has(to)) return [];
   const out = [[to, null]]; let cur = to;
   while (cur !== from) { const [p, e] = prev.get(cur); out.unshift([p, e]); cur = p; }
   return out;
 }
+const cost = (steps) => steps.reduce((s, [, e]) => s + (e ? 1 / e.w : 0), 0);
+
 function setRoute(name) {
-  const steps = strongest(by.You, by[name]);
-  route = steps.map(([n]) => n);
-  const ol = document.getElementById("path"); ol.replaceChildren();
-  steps.forEach(([n, e], i) => {
-    const li = document.createElement("li"), dot = document.createElement("span"), nm = document.createElement("span");
-    dot.className = "dot"; dot.style.background = C[n.kind]; nm.textContent = n.name;
-    li.append(dot, nm);
-    if (e) { const via = document.createElement("span"); via.className = "via"; via.textContent = e.t; li.append(via); }
-    ol.append(li);
-  });
-  if (!steps.length) { const li = document.createElement("li"); li.textContent = "No route yet."; ol.append(li); }
-  alpha = Math.max(alpha, 0.3);
+  const steps = strongest(get("You"), get(name)), ol = $("path");
+  route = steps.map(([n]) => n); ol.replaceChildren();
+  for (const [n, e] of steps) {
+    const li = document.createElement("li"), nm = document.createElement("span"), rel = document.createElement("span"), w = document.createElement("span");
+    nm.textContent = n.name; rel.className = "rel"; rel.textContent = e ? e.t : ""; w.className = "num"; w.textContent = e ? e.w.toFixed(1) : "";
+    li.append(nm, rel, w); ol.append(li);
+  }
+  const hops = steps.length - 1, links = steps.filter(([, e]) => e).map(([, e]) => e);
+  if (hops < 1) $("assess").textContent = "No route yet. Log a contact who connects to them.";
+  else if (hops === 1) $("assess").textContent = "Direct tie. No introduction needed.";
+  else {
+    const weak = links.reduce((m, e) => (e.w < m.w ? e : m));
+    $("assess").textContent = `${hops - 1} introduction${hops - 1 === 1 ? "" : "s"} away. Weakest link: ${weak.a.name} ${weak.t} ${weak.b.name} (${weak.w.toFixed(1)}).`;
+  }
+  alpha = Math.max(alpha, 0.2);
 }
-function fillTargets() {
-  const sel = document.getElementById("target"), keep = sel.value || "Theo Okafor";
-  sel.replaceChildren(...nodes.filter((n) => n.on && n.kind === "person").map((n) => { const o = document.createElement("option"); o.textContent = n.name; return o; }));
-  sel.value = nodes.some((n) => n.name === keep && n.on) ? keep : "Theo Okafor";
+function refresh() {
+  const sel = $("target"), keep = sel.value || DEFAULT;
+  const people = nodes.filter((n) => n.kind === "person");
+  sel.replaceChildren(...people.map((n) => { const o = document.createElement("option"); o.textContent = n.name; return o; }));
+  sel.value = people.some((n) => n.name === keep) ? keep : DEFAULT;
+  $("orgs").replaceChildren(...nodes.filter((n) => n.kind === "org").map((n) => { const o = document.createElement("option"); o.value = n.name; return o; }));
+  $("count").textContent = `${nodes.length} entities · ${edges.length} ties`;
   setRoute(sel.value);
 }
-document.getElementById("target").addEventListener("change", (ev) => setRoute(ev.target.value));
+$("target").addEventListener("change", (ev) => setRoute(ev.target.value));
 
-function size() {
-  const r = canvas.getBoundingClientRect(), dpr = devicePixelRatio || 1;
-  W = r.width; H = r.height; canvas.width = W * dpr; canvas.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-}
-const ro = new ResizeObserver(() => { size(); alpha = Math.max(alpha, 0.4); });
-ro.observe(canvas);
-
-// Free space for the network: clear of the copy, the clip card and the route card.
-function region() {
-  if (W > 1000) return { x0: Math.max(W * 0.5, 640), x1: W - 24, y0: 24, y1: H - 330 };
-  if (W > 760) return { x0: 24, x1: W - 340, y0: H * 0.5, y1: H - 24 };
-  return { x0: 12, x1: W - 12, y0: 12, y1: H - 12 };
-}
+// Canvas: force layout in layout units, eased fit to the frame.
+const cv = $("map"), g = cv.getContext("2d");
 const view = { x: 0, y: 0, k: 1, ready: false };
-function fit() { // ease the view so every visible node (and its label) stays on screen
-  const vis = nodes.filter((n) => n.on); if (!vis.length || !W) return view;
+function size() {
+  const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1;
+  W = r.width; H = r.height; cv.width = Math.round(W * d); cv.height = Math.round(H * d); g.setTransform(d, 0, 0, d, 0, 0);
+  alpha = Math.max(alpha, 0.3);
+}
+const sizer = new ResizeObserver(size);
+sizer.observe(cv);
+
+function fit() {
+  if (!nodes.length || !W || drag) return;
   let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
-  for (const n of vis) { a = Math.min(a, n.x); c = Math.max(c, n.x); b = Math.min(b, n.y); d = Math.max(d, n.y); }
-  const Q = region(), R = { x0: Q.x0 + 60, x1: Q.x1 - 60, y0: Q.y0 + 20, y1: Q.y1 - 34 }; // room for labels, in pixels
-  const k = Math.min((R.x1 - R.x0) / Math.max(c - a, 1), (R.y1 - R.y0) / Math.max(d - b, 1), 1.6);
+  for (const n of nodes) { a = Math.min(a, n.x); c = Math.max(c, n.x); b = Math.min(b, n.y); d = Math.max(d, n.y); }
+  const px = W < 520 ? 44 : 72, R = { x0: px, x1: W - px, y0: 24, y1: H - 38 };
+  const k = Math.min((R.x1 - R.x0) / Math.max(c - a, 1), (R.y1 - R.y0) / Math.max(d - b, 1), 1.8);
   const t = { k, x: (R.x0 + R.x1) / 2 - k * (a + c) / 2, y: (R.y0 + R.y1) / 2 - k * (b + d) / 2 };
   const e = view.ready && !reduce ? 0.08 : 1;
   view.k += (t.k - view.k) * e; view.x += (t.x - view.x) * e; view.y += (t.y - view.y) * e; view.ready = true;
-  return view;
 }
 function tick() {
-  const vis = nodes.filter((n) => n.on), spread = 1;
-  for (let i = 0; i < vis.length; i++) for (let j = i + 1; j < vis.length; j++) {
-    const a = vis[i], b = vis[j]; let dx = b.x - a.x, dy = b.y - a.y; const d2 = dx * dx + dy * dy || 1, f = 520 * spread / d2;
+  for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
+    const a = nodes[i], b = nodes[j]; let dx = b.x - a.x, dy = b.y - a.y; const f = 520 / (dx * dx + dy * dy || 1);
     dx *= f; dy *= f; a.vx -= dx; a.vy -= dy; b.vx += dx; b.vy += dy;
   }
-  for (const e of live()) {
-    const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y, d = Math.hypot(dx, dy) || 1, f = (d - (70 + 40 / e.w) * spread) * 0.03;
+  for (const e of edges) {
+    const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y, d = Math.hypot(dx, dy) || 1, f = (d - (70 + 40 / e.w)) * 0.03;
     e.a.vx += dx / d * f; e.a.vy += dy / d * f; e.b.vx -= dx / d * f; e.b.vy -= dy / d * f;
   }
-  for (const n of vis) {
+  for (const n of nodes) {
     n.vx -= n.x * 0.004; n.vy -= n.y * 0.006;
-    n.x += n.vx * alpha; n.y += n.vy * alpha; n.vx *= 0.55; n.vy *= 0.55;
-    n.pop = Math.min(1, n.pop + 0.05);
+    if (!drag || drag.n !== n || drag.touch) { n.x += n.vx * alpha; n.y += n.vy * alpha; }
+    n.vx *= 0.55; n.vy *= 0.55; n.pop = Math.min(1, n.pop + 0.04);
   }
-  alpha = Math.max(alpha * 0.985, reduce ? 0 : 0.012);
-  draw(fit());
+  alpha = Math.max(alpha * 0.985, reduce ? 0 : 0.01);
+  fit(); draw();
 }
-function draw(v) {
-  ctx.clearRect(0, 0, W, H);
-  const R = region(), cx = (R.x0 + R.x1) / 2, cy = (R.y0 + R.y1) / 2;
-  const g = ctx.createRadialGradient(cx, cy, 10, cx, cy, Math.max(W, H) * 0.7);
-  g.addColorStop(0, "#151b28"); g.addColorStop(1, "#0d1016"); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  const X = (n) => v.x + n.x * v.k, Y = (n) => v.y + n.y * v.k;
-  ctx.save();
-  const onRoute = new Set(route.slice(1).map((n, i) => route[i].name + "|" + n.name));
-  for (const e of live()) {
-    const hot = onRoute.has(e.a.name + "|" + e.b.name) || onRoute.has(e.b.name + "|" + e.a.name);
-    const near = hover && (e.a === hover || e.b === hover);
-    ctx.strokeStyle = hot ? C.route : near ? "#7d879e" : "#2c3447";
-    ctx.lineWidth = hot ? 3 : 0.8 + Math.log1p(e.w) * 0.8;
-    ctx.globalAlpha = Math.min(e.a.pop, e.b.pop);
-    ctx.beginPath(); ctx.moveTo(X(e.a), Y(e.a)); ctx.lineTo(X(e.b), Y(e.b)); ctx.stroke();
+const sx = (n) => view.x + n.x * view.k, sy = (n) => view.y + n.y * view.k;
+function draw() {
+  g.clearRect(0, 0, W, H);
+  g.globalAlpha = 1; g.fillStyle = P.line;
+  for (let x = 12; x < W; x += 24) for (let y = 12; y < H; y += 24) g.fillRect(x, y, 1.2, 1.2);
+  const on = new Set(route), hot = new Set(route.slice(1).map((n, i) => route[i].name + "|" + n.name));
+  for (const e of edges) {
+    const r = hot.has(e.a.name + "|" + e.b.name) || hot.has(e.b.name + "|" + e.a.name), near = hover && (e.a === hover || e.b === hover);
+    g.strokeStyle = r ? P.red : near ? P.ink : P.mute; g.lineWidth = r ? 2 : 1;
+    g.globalAlpha = Math.min(e.a.pop, e.b.pop) * (r ? 1 : near ? 0.7 : 0.28);
+    g.beginPath(); g.moveTo(sx(e.a), sy(e.a)); g.lineTo(sx(e.b), sy(e.b)); g.stroke();
   }
   for (const n of nodes) {
-    if (!n.on) continue;
-    const x = X(n), y = Y(n);
-    const r = (n.kind === "you" ? 15 : n.pic ? 13 : 8) * (0.4 + 0.6 * n.pop);
-    ctx.globalAlpha = n.pop;
-    ctx.fillStyle = C[n.kind]; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-    if (n.pic) {
-      ctx.save(); ctx.beginPath(); ctx.arc(x, y, r - 2, 0, Math.PI * 2); ctx.clip();
-      ctx.imageSmoothingEnabled = false; ctx.drawImage(n.pic, x - r, y - r, r * 2, r * 2); ctx.restore();
+    const x = sx(n), y = sy(n), s = 0.4 + 0.6 * n.pop, col = on.has(n) ? P.red : P.ink;
+    g.globalAlpha = n.pop; g.lineWidth = 1.5;
+    if (n.kind === "you") {
+      g.fillStyle = col; g.beginPath(); g.arc(x, y, 6 * s, 0, 7); g.fill();
+      g.strokeStyle = col; g.beginPath(); g.arc(x, y, 11 * s, 0, 7); g.stroke();
+    } else if (n.kind === "person") {
+      g.fillStyle = P.bg; g.strokeStyle = col; g.beginPath(); g.arc(x, y, 8 * s, 0, 7); g.fill(); g.stroke();
+    } else if (n.kind === "org") {
+      g.fillStyle = col; g.fillRect(x - 5 * s, y - 5 * s, 10 * s, 10 * s);
+    } else {
+      g.fillStyle = on.has(n) ? P.red : P.mute; g.beginPath(); g.arc(x, y, 3.5 * s, 0, 7); g.fill();
     }
-    if (route.includes(n)) { ctx.strokeStyle = C.route; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(x, y, r + 3, 0, Math.PI * 2); ctx.stroke(); }
-    ctx.font = `${n.kind === "you" ? 600 : 400} 13px system-ui, -apple-system, "Segoe UI", sans-serif`;
-    ctx.textAlign = "center"; ctx.lineWidth = 4; ctx.strokeStyle = "#0d1016"; ctx.fillStyle = route.includes(n) || n === hover ? "#ffffff" : "#c9cfdd";
-    if (W > 760 || n.kind === "you" || route.includes(n) || n === hover) { ctx.strokeText(n.name, x, y + r + 15); ctx.fillText(n.name, x, y + r + 15); }
+    if (W >= 520 || n.kind === "you" || on.has(n) || n === hover) {
+      const strong = on.has(n) || n === hover || n.kind === "you";
+      g.font = `${strong ? 600 : 400} 13px ${SANS}`; g.textAlign = "center";
+      g.lineWidth = 4; g.strokeStyle = P.bg; g.fillStyle = strong ? P.ink : P.mute;
+      g.strokeText(n.name, x, y + 26); g.fillText(n.name, x, y + 26);
+    }
   }
-  ctx.restore(); ctx.globalAlpha = 1;
+  g.globalAlpha = 1;
 }
-canvas.addEventListener("pointermove", (ev) => {
-  const r = canvas.getBoundingClientRect(), x = (ev.clientX - r.left - view.x) / view.k, y = (ev.clientY - r.top - view.y) / view.k;
-  hover = nodes.find((n) => n.on && Math.hypot(n.x - x, n.y - y) < 18 / view.k) || null; // x, y are in layout units
-  canvas.style.cursor = hover && hover.kind === "person" ? "pointer" : "default";
+
+const pt = (ev) => { const r = cv.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; };
+const hit = (p) => nodes.find((n) => Math.hypot(sx(n) - p.x, sy(n) - p.y) < 16) || null;
+function pick(name) { $("target").value = name; setRoute(name); }
+cv.addEventListener("pointerdown", (ev) => {
+  const p = pt(ev), n = hit(p); if (!n) return;
+  drag = { n, x: p.x, y: p.y, moved: false, touch: ev.pointerType === "touch" };
+  if (!drag.touch) { cv.setPointerCapture(ev.pointerId); cv.style.cursor = "grabbing"; }
 });
-canvas.addEventListener("click", () => {
-  if (hover && hover.kind === "person") { document.getElementById("target").value = hover.name; setRoute(hover.name); }
+cv.addEventListener("pointermove", (ev) => {
+  const p = pt(ev);
+  if (drag && !drag.touch) {
+    drag.n.x = (p.x - view.x) / view.k; drag.n.y = (p.y - view.y) / view.k; drag.n.vx = drag.n.vy = 0;
+    drag.moved = drag.moved || Math.hypot(p.x - drag.x, p.y - drag.y) > 4; alpha = Math.max(alpha, 0.35); return;
+  }
+  hover = hit(p); cv.style.cursor = hover ? (hover.kind === "person" ? "pointer" : "grab") : "default";
+});
+cv.addEventListener("pointerup", () => {
+  if (!drag) return; const { n, moved } = drag; drag = null; cv.style.cursor = "default";
+  if (!moved && n.kind === "person") pick(n.name);
+});
+cv.addEventListener("pointercancel", () => { drag = null; });
+cv.addEventListener("pointerleave", () => { if (!drag) hover = null; });
+
+// Log a contact: the map and the route react.
+const clean = (s) => s.replace(/\s+/g, " ").trim().slice(0, 40);
+$("log").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const name = clean($("who").value), org = clean($("org").value), rel = $("rel").value, out = $("logged"), target = $("target").value;
+  if (!name) { $("who").focus(); out.textContent = "Add a name first."; return; }
+  if (name.toLowerCase() === "you") { out.textContent = "That one is you. Try another name."; return; }
+  if (nodes.length >= MAX - 1 && !get(name)) { out.textContent = `The demo holds ${MAX} entities. Reset to start over.`; return; }
+  const before = cost(strongest(get("You"), get(target)));
+  const you = get("You"), p = addNode(name, "person", you);
+  link(you, p, "met", 2);
+  if (org && org.toLowerCase() !== name.toLowerCase()) link(p, addNode(org, "org", p), rel, 4);
+  alpha = 1; refresh();
+  const after = cost(strongest(get("You"), get(target)));
+  const day = new Date().toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  out.textContent = `Logged ${p.name}${org ? ` · ${rel} ${org}` : ""}. Source: you, ${day}.` +
+    (target !== p.name && after > 0 && after < before - 1e-9 ? ` Your route to ${target} just got warmer.` : "");
+  $("who").value = ""; $("org").value = "";
+});
+$("reset").addEventListener("click", () => {
+  build(); view.ready = false; alpha = 1; $("target").value = DEFAULT; refresh();
+  $("logged").textContent = "Demo reset. Try a name at Kestrel Robotics.";
 });
 
-// The capture moment: select a name, right-click, it joins the map.
-function capture() {
-  const clip = document.getElementById("clip"), done = document.getElementById("done");
-  const add = () => { by[LATE].on = true; by[LATE].pop = 0; by[LATE].x = -40; by[LATE].y = 140; alpha = 1;
-    done.textContent = "Saved: Ava Lindqvist → works at Brightline Capital"; fillTargets(); };
-  if (reduce || getComputedStyle(clip).display === "none") return add();
-  setTimeout(() => clip.classList.add("sel"), 900);
-  setTimeout(() => clip.classList.add("menuon"), 1700);
-  setTimeout(() => { clip.classList.remove("menuon"); add(); }, 2900);
-}
+build(); refresh();
+(function frame() { tick(); requestAnimationFrame(frame); })();
 
 // Install commands per system.
 const REPO = "git+https://github.com/bnvac/osintproject";
 const OS = {
-  macOS: [["Install (needs Homebrew)", "brew install pipx && pipx install " + REPO], ["Start", "tieline serve"], ["Print your token (second terminal)", "tieline token"]],
-  Windows: [["Install (PowerShell, needs Python from python.org)", "py -m pip install --user pipx; py -m pipx install " + REPO], ["Start", "tieline serve"], ["Print your token (second window)", "tieline token"]],
-  Linux: [["Install", "pipx install " + REPO], ["Start", "tieline serve"], ["Print your token (second terminal)", "tieline token"]],
-  NixOS: [["Run straight from the flake", "nix run github:bnvac/osintproject -- serve"], ["Print your token", "nix run github:bnvac/osintproject -- token"], ["Or as a service", "services.tieline.enable = true;"]],
+  macOS: [["Install (needs Homebrew)", "brew install pipx && pipx install " + REPO], ["Start", "tieline serve"], ["Print your token, in a second terminal", "tieline token"]],
+  Windows: [["Install in PowerShell (needs Python from python.org)", "py -m pip install --user pipx; py -m pipx install " + REPO], ["Start", "tieline serve"], ["Print your token, in a second window", "tieline token"]],
+  Linux: [["Install", "pipx install " + REPO], ["Start", "tieline serve"], ["Print your token, in a second terminal", "tieline token"]],
+  NixOS: [["Run straight from the flake", "nix run github:bnvac/osintproject -- serve"], ["Print your token", "nix run github:bnvac/osintproject -- token"], ["Or run it as a service", "services.tieline.enable = true;"]],
 };
-const tabs = document.getElementById("tabs"), cmds = document.getElementById("cmds");
+const tabs = $("tabs"), cmds = $("cmds");
 function showOS(name) {
   for (const b of tabs.children) b.setAttribute("aria-selected", String(b.textContent === name));
   cmds.replaceChildren(...OS[name].map(([what, text]) => {
-    const box = document.createElement("div"), lab = document.createElement("div"), code = document.createElement("code"), btn = document.createElement("button");
-    box.className = "cmd"; lab.className = "what"; lab.textContent = what; code.textContent = text; btn.textContent = "Copy"; btn.type = "button";
+    const box = document.createElement("div"), lab = document.createElement("div"), line = document.createElement("div"),
+      code = document.createElement("code"), btn = document.createElement("button");
+    box.className = "cmd"; lab.className = "what"; line.className = "line"; lab.textContent = what; code.textContent = text;
+    btn.type = "button"; btn.textContent = "Copy";
     btn.addEventListener("click", async () => {
       try { await navigator.clipboard.writeText(text); btn.textContent = "Copied"; }
       catch { const s = getSelection(), rg = document.createRange(); rg.selectNodeContents(code); s.removeAllRanges(); s.addRange(rg); btn.textContent = "Selected"; }
       setTimeout(() => { btn.textContent = "Copy"; }, 1600);
     });
-    box.append(lab, code, btn); return box;
+    line.append(code, btn); box.append(lab, line); return box;
   }));
 }
 for (const name of Object.keys(OS)) {
-  const b = document.createElement("button"); b.type = "button"; b.role = "tab"; b.textContent = name;
+  const b = document.createElement("button"); b.type = "button"; b.setAttribute("role", "tab"); b.textContent = name;
   b.addEventListener("click", () => showOS(name)); tabs.append(b);
 }
 const ua = navigator.userAgent;
-showOS(/Windows/.test(ua) ? "Windows" : /Mac OS X/.test(ua) ? "macOS" : "Linux");
-
-size(); fillTargets();
-(function frame() { tick(); requestAnimationFrame(frame); })();
-capture();
+showOS(/Windows/i.test(ua) ? "Windows" : /Mac/i.test(ua) && !/iPhone|iPad/i.test(ua) ? "macOS" : /NixOS/i.test(ua) ? "NixOS" : "Linux");
 }
 </script>
 </body>
