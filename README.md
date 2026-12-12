@@ -239,9 +239,24 @@ generated `<data_dir>/token`.
 
 ## NixOS
 
+Channels-based config (no flakes): import the module from a pinned tarball. It builds with your
+system's nixpkgs.
+
 ```nix
 {
-  inputs.tieline.url = "github:bnvac/osintproject";
+  imports = [
+    "${fetchTarball "https://github.com/bnvac/osintproject/archive/<commit>.tar.gz"}/nix/nixos.nix"
+  ];
+  services.tieline.enable = true;   # settings as below
+}
+```
+
+Flake config:
+
+```nix
+{
+  inputs.tieline.url = "github:bnvac/osintproject/main";
+  inputs.tieline.inputs.nixpkgs.follows = "nixpkgs";
   # ...
   imports = [ tieline.nixosModules.default ];
   services.tieline = {

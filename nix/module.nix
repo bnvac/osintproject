@@ -17,7 +17,10 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = self.packages.${pkgs.stdenv.hostPlatform.system}.tieline;
+      # self is the flake, or null from nix/nixos.nix (channels): then build with the system's nixpkgs.
+      default = if self != null
+        then self.packages.${pkgs.stdenv.hostPlatform.system}.tieline
+        else pkgs.callPackage ./package.nix { };
       defaultText = lib.literalExpression "tieline.packages.\${system}.tieline";
       description = "Tieline package to run.";
     };

@@ -10,19 +10,7 @@
     in
     {
       packages = forAll (pkgs: rec {
-        tieline = pkgs.python3Packages.buildPythonApplication {
-          pname = "tieline";
-          version = "0.3.0";
-          pyproject = true;
-          src = ./.;
-          build-system = [ pkgs.python3Packages.setuptools ];
-          nativeCheckInputs = [ pkgs.python3Packages.pytestCheckHook ];
-          pythonImportsCheck = [ "tieline" ];
-          meta = {
-            description = "Personal relationship intelligence graph";
-            mainProgram = "tieline";
-          };
-        };
+        tieline = pkgs.callPackage ./nix/package.nix { };
         # Unpacked extension directory; load it via chrome://extensions or about:debugging.
         extension = pkgs.runCommand "tieline-extension-0.3.0" { nativeBuildInputs = [ pkgs.zip ]; } ''
           mkdir -p $out/share/tieline
