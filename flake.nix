@@ -12,7 +12,7 @@
       packages = forAll (pkgs: rec {
         tieline = pkgs.python3Packages.buildPythonApplication {
           pname = "tieline";
-          version = "0.2.0";
+          version = "0.3.0";
           pyproject = true;
           src = ./.;
           build-system = [ pkgs.python3Packages.setuptools ];
@@ -24,7 +24,7 @@
           };
         };
         # Unpacked extension directory; load it via chrome://extensions or about:debugging.
-        extension = pkgs.runCommand "tieline-extension-0.2.0" { nativeBuildInputs = [ pkgs.zip ]; } ''
+        extension = pkgs.runCommand "tieline-extension-0.3.0" { nativeBuildInputs = [ pkgs.zip ]; } ''
           mkdir -p $out/share/tieline
           cp -r ${./extension} $out/share/tieline/extension
           (cd ${./extension} && zip -qr $out/share/tieline/tieline-extension.zip .)

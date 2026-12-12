@@ -62,3 +62,11 @@ def test_me_and_import(capsys, tmp_path):
     assert code == 0 and "2 added" in out.out
     code, out = run(capsys, tmp_path, "watch", "list")
     assert code == 0
+
+
+def test_serve_refuses_to_start_when_the_research_key_is_missing(capsys, tmp_path, monkeypatch):
+    monkeypatch.setenv("TIELINE_RESEARCH_PROVIDER", "anthropic")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    (tmp_path / "none.toml").write_text("", encoding="utf-8")
+    code, out = run(capsys, tmp_path, "serve")
+    assert code == 2 and "ANTHROPIC_API_KEY" in out.err

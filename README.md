@@ -11,8 +11,12 @@ Your AI agents (Hermes, Claude, Cursor, anything that speaks MCP) can use the sa
 up, find a warm path, and draft outreach in your voice, from formal to lowercase texting. Watchlists
 keep an eye on sources you choose and bring back updates for you to accept.
 
-Everything runs locally. No crawling, no people-search, no third-party enrichment APIs, no cloud.
-Nothing is ever sent on your behalf: drafts come back to you.
+Research mode reads the web the way you would: give it a name, and your own browser searches,
+opens results in background tabs and brings back professional facts (roles, offices, boards, who
+they work with, the town their employer is in) for you to accept.
+
+Everything runs locally. No server-side crawling, no people-search, no data brokers, no cloud
+unless you choose Claude as the page reader. Nothing is ever sent on your behalf: drafts come back to you.
 
 ```
  browser extension ──(you click)──▶ tieline serve (127.0.0.1) ──▶ SQLite + photos   
@@ -25,7 +29,7 @@ Nothing is ever sent on your behalf: drafts come back to you.
 
 ## Quick start
 
-Needs Python 3.11+ and Chrome, Edge, Brave or Firefox 121+. Runs on macOS, Windows and Linux.
+Needs Python 3.11+ and Chrome, Edge, Brave or Firefox 128+. Runs on macOS, Windows and Linux.
 
 ```bash
 pipx install git+https://github.com/bnvac/osintproject   # macOS, Windows, Linux
@@ -43,7 +47,7 @@ It loads a small fictional network tagged `sample`; **Clear sample data** remove
 3. Load the extension:
    - Chrome/Chromium: `chrome://extensions` → Developer mode → *Load unpacked* → `extension/`
      (or `nix build .#extension` and use `result/share/tieline/extension`).
-   - Firefox (121+): `about:debugging` → *This Firefox* → *Load Temporary Add-on* → `extension/manifest.json`.
+   - Firefox (128+): `about:debugging` → *This Firefox* → *Load Temporary Add-on* → `extension/manifest.json`.
 4. Open the extension's options, paste the token, click **Test connection**.
 5. Capture: select text and right-click **Capture selection to Tieline**, or use the toolbar
    button (`Alt+Shift+T`). Tick the suggested names that the snippet is actually about,
@@ -99,12 +103,49 @@ as a capture, links to you, and keeps its source; re-importing updates instead o
 | Contacts `.vcf` | setup, or `tieline import vcard FILE` | people with their org |
 | Calendar `.ics` | setup, or `tieline import ics FILE` | `met` ties for past meetings (future, cancelled and large events skipped) |
 | Mail `.mbox` | `tieline import mail FILE` | `emails` ties from headers only; never bodies |
+| LinkedIn `messages.csv` | setup, or `tieline import linkedin_messages FILE` | `messages` ties with sent/received counts and last date; only people you wrote to; message text is never read |
+| LinkedIn `Invitations.csv` | setup, or `tieline import linkedin_invitations FILE` | `linkedin_invite` ties with direction; invitation notes are never read |
 
+LinkedIn files come from Settings > Data privacy > Get a copy of your data. Ask for the full archive:
+it includes `messages.csv` and `Invitations.csv`, which the quick export leaves out. For profiles,
+open them yourself and use **Scan page** or **Research: add this page**; research runs never open
+LinkedIn on their own.
+
+## Research mode
+
+Start a run from the extension (**Research…** in the popup) with a person or organization and optional
+context ("works for the Town of Millis") or seed URLs. Then:
+
+1. The extension asks once for permission to read sites, then opens search results in **background tabs
+   of your browser**, reads only what is visible, closes each tab and sends the text to `tieline serve`.
+2. The server reads the page (built-in heuristics, or Claude with `research.provider = "anthropic"`),
+   keeps the findings that pass the line below, scores the links and tells the extension what to open next.
+3. Every finding lands in **Updates** with its source URL, category and proposed entities and relations.
+   Nothing enters the graph until you accept it.
+
+Runs are bounded (`research.max_pages`, `max_searches`, `max_pages_per_host`, a delay between pages) and
+you can stop one at any time. Right-click any page you are already on and pick **Research: add this page**
+to run the same reader on it, including LinkedIn pages you opened yourself.
+
+**The line, enforced in code on every finding whatever the reader returns:** roles, public offices,
+boards, memberships, education, professional connections, the town where someone *works* and co-mentions
+are kept. Home addresses, where someone lives, family members, age, personal social accounts, emails,
+phone numbers and special categories (health, religion, politics, sexuality, criminal) are dropped.
+People-search and data-broker sites are refused even when you open them yourself; LinkedIn and the big
+social networks are never opened automatically. Agents can propose findings through MCP
+(`tieline_propose_finding`) and they pass through the same filter.
+
+Claude as the reader: set `research.provider = "anthropic"` and give the key through the `ANTHROPIC_API_KEY`
+environment variable or `research.api_key_file` (sops-nix/agenix); it is never read from the config file,
+and `serve` refuses to start without it. Calls go through Python's stdlib (`urllib`), keeping Tieline
+dependency-free, with structured outputs and server-side refusal fallbacks. Page text is sent to the
+Anthropic API only in this mode.
 ## Agents (MCP)
 
 Tieline is an MCP server, so agents that act for you get the same context you have:
 `tieline_search`, `tieline_dossier`, `tieline_intro_path`, `tieline_draft_outreach`, `tieline_voice`,
-`tieline_updates`, and in write mode `tieline_log_interaction`, `tieline_review_update`, `tieline_add_watch`.
+`tieline_updates`, `tieline_research_runs`, and in write mode `tieline_log_interaction`, `tieline_review_update`,
+`tieline_add_watch`, `tieline_propose_finding` (a sourced finding that goes to Updates through the research filter).
 The **Agents** tab in the UI shows the live list and copyable configs.
 
 Stdio (Claude Desktop, Claude Code, Cursor and most clients) runs a small bridge to `tieline serve`:
@@ -177,7 +218,7 @@ a contact `watch.user_agent`.
 | `tieline merge KEEP DROP` | merge duplicates; DROP's name becomes an alias |
 | `tieline purge [--days N]` | apply retention now |
 | `tieline me [NAME] [--email E ...]` | show or set who you are |
-| `tieline import {linkedin,vcard,ics,mail} FILE` | import your own exports |
+| `tieline import {linkedin,linkedin_messages,linkedin_invitations,vcard,ics,mail} FILE` | import your own exports |
 | `tieline watch list` / `tieline watch run` | list watches, or check the due ones now |
 | `tieline mcp [--url URL]` | MCP stdio server for agents (needs `tieline serve` running) |
 
@@ -212,6 +253,7 @@ generated `<data_dir>/token`.
       privacy = { sensitive_policy = "block"; retention_days = 730; };
       agents.mode = "read";
       watch = { enabled = true; user_agent = "tieline (you@example.com)"; };
+      research = { provider = "anthropic"; api_key_file = "/run/secrets/anthropic-api-key"; };
     };
   };
 }
@@ -220,13 +262,18 @@ generated `<data_dir>/token`.
 The unit is hardened (`ProtectSystem=strict`, no capabilities, syscall filter). The token
 arrives through `LoadCredential`, and no firewall port is opened. Binding a non-loopback
 address (for example a tailnet IP) also requires `settings.server.allow_remote = true`.
-With `settings.watch.enabled`, the unit also waits for `network-online.target` and points
-`SSL_CERT_FILE` at the system CA bundle.
+With `settings.watch.enabled` or a research provider other than `"none"`, the unit also waits for
+`network-online.target` and points `SSL_CERT_FILE` at the system CA bundle. Point `api_key_file` at a
+sops-nix/agenix secret readable by the service user, or pass `ANTHROPIC_API_KEY` through an `EnvironmentFile`.
 
 ## Guardrails (built in, not optional)
 
 - **You decide what is collected.** Captures need a click. Watchlists are off by default, check only
-  sources you added, and never add anything to the graph until you accept it. No crawler, no people-search.
+  sources you added, and never add anything to the graph until you accept it. Research runs start only when
+  you start them, run in your own browser, are capped, and send every finding to Updates. No server-side
+  crawler, no people-search, no data brokers.
+- **Professional facts only in research.** Homes, family, age, personal accounts and special categories
+  are dropped in code, not by prompt.
 - **You confirm entities.** Name suggestions start unticked, which keeps false joins out of the graph.
 - **Provenance.** Every mention and relation stores the source URL and time.
 - **Hard identifiers redacted.** SSNs and Luhn-valid card numbers are stripped before storage.

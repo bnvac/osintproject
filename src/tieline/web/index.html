@@ -684,6 +684,8 @@ async function setupVoice() {
 async function setupImport() {
   const kinds = [
     ["linkedin", "LinkedIn connections", ".csv", "LinkedIn → Settings → Data privacy → Get a copy of your data → Connections.csv"],
+    ["linkedin_messages", "LinkedIn messages", ".csv", "messages.csv from the full export. Who you wrote to and when; message text is never read"],
+    ["linkedin_invitations", "LinkedIn invitations", ".csv", "Invitations.csv from the full export. Who invited whom and when; notes are never read"],
     ["vcard", "Contacts", ".vcf", "Export from your phone, Google or Apple Contacts as vCard"],
     ["ics", "Calendar", ".ics", "Past meetings become 'met' ties with dates. Future events are skipped"],
   ];
@@ -734,10 +736,17 @@ async function refreshUpdateCount() {
   } catch { /* not fatal */ }
 }
 
+function updateSource(u) {
+  if (u.watch_label) return u.watch_label;
+  if (u.research_subject) return "Research: " + u.research_subject;
+  if ((u.origin || "").startsWith("agent:")) return "Agent: " + u.origin.slice(6);
+  return u.origin === "research" ? "Research" : "Watch";
+}
+
 async function renderUpdates() {
   const box = $("tab-updates");
   const r = await api("/api/updates");
-  const kids = [el("p", { class: "muted" }, "Things your watches found that mention people on your map. Nothing enters the graph until you accept it.")];
+  const kids = [el("p", { class: "muted" }, "What your watches, research runs and agents found. Each finding links to its source. Nothing enters the graph until you accept it.")];
   if (!r.updates.length) kids.push(el("p", { class: "muted" }, "Nothing new. Add watches from a person's panel or the Watches tab."));
   for (const u of r.updates) {
     const href = safeHref(u.url);
@@ -748,9 +757,10 @@ async function renderUpdates() {
     };
     kids.push(el("div", { class: "item" },
       href ? el("a", { href, target: "_blank", rel: "noopener noreferrer" }, u.title || u.url) : el("b", {}, u.title || u.url),
-      el("div", { class: "muted small" }, when(u.found_at) + (u.watch_label ? " · " + u.watch_label : "")),
+      el("div", { class: "muted small" }, when(u.found_at) + " · " + updateSource(u) + (u.category ? " · " + u.category.replace("_", " ") : "")),
       u.summary ? el("div", { class: "excerpt" }, u.summary) : null,
-      el("div", {}, ...u.entities.map((e) => el("span", { class: "pill" }, e.name))),
+      el("div", {}, ...((u.proposal && u.proposal.entities) || u.entities).map((e) => el("span", { class: "pill" }, e.name))),
+      ...((u.proposal && u.proposal.relations) || []).map((x) => el("div", { class: "small muted" }, `${x.src} · ${x.type.replace(/_/g, " ")} · ${x.dst}`)),
       el("div", { class: "row" }, el("button", { class: "primary", onclick: act("accept") }, "Accept"),
         el("button", { onclick: act("dismiss") }, "Dismiss"))));
   }

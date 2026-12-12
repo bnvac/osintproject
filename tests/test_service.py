@@ -193,3 +193,17 @@ def test_voice_preview_shows_each_tone_humanized(env):
     assert out["sample"]["name"]  # the made-up recipient is shown so nobody mistakes it for real data
     with pytest.raises(ApiError):
         svc.preview_voice({"voice": {"tones": {"casual": {"body": ""}}}})
+
+
+def test_linkedin_messages_and_invitations_import(env):
+    from test_imports import LI_INVITES, LI_MESSAGES
+    s, cfg = env
+    s.set_self("Ben Vaccaro", [])
+    res = svc.run_import(s, cfg, "linkedin_messages", text=LI_MESSAGES, now=NOW)
+    assert res["added"] == 3
+    again = svc.run_import(s, cfg, "linkedin_messages", text=LI_MESSAGES, now=NOW)
+    assert again["updated"] == 3 and again["added"] == 0  # counts refresh in place
+    res = svc.run_import(s, cfg, "linkedin_invitations", text=LI_INVITES, now=NOW)
+    assert res["added"] == 2
+    maya = s.get_entity(s.find_entity("Maya Chen"))
+    assert any(r["type"] == "messages" for r in maya["relations"])

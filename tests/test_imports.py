@@ -167,3 +167,45 @@ def test_mail_records_need_a_reply_from_you_and_ignore_bodies(tmp_path):
     assert maya["when"] == datetime(2026, 12, 2, 10, tzinfo=timezone.utc)
     assert "1 sent, 1 received" in maya["text"]
     assert "private" not in maya["text"] and "private" not in maya["title"]
+
+
+# ---- LinkedIn data export: messages and invitations ------------------------------------------
+
+from tieline.imports import parse_linkedin_invitations, parse_linkedin_messages  # noqa: E402
+
+LI_MESSAGES = '''CONVERSATION ID,CONVERSATION TITLE,FROM,SENDER PROFILE URL,TO,RECIPIENT PROFILE URLS,DATE,SUBJECT,CONTENT,FOLDER
+c1,,Ben Vaccaro,https://www.linkedin.com/in/ben,Maya Chen,https://www.linkedin.com/in/mayachen,2026-03-01 14:22:10 UTC,,Secret plans for the merger,INBOX
+c1,,Maya Chen,https://www.linkedin.com/in/mayachen,Ben Vaccaro,https://www.linkedin.com/in/ben,2026-03-02 09:00:00 UTC,,"Sure, call me",INBOX
+c2,,Recruiter Bot,https://www.linkedin.com/in/bot,Ben Vaccaro,https://www.linkedin.com/in/ben,2026-04-01 10:00:00 UTC,,Job!,INBOX
+c3,,Ben Vaccaro,https://www.linkedin.com/in/ben,"Theo Okafor, Priya Shah","https://www.linkedin.com/in/theo,https://www.linkedin.com/in/priya",2026-05-05 08:00:00 UTC,,Group hello,INBOX
+'''
+
+LI_INVITES = '''From,To,Sent At,Message,Direction,inviterProfileUrl,inviteeProfileUrl
+Ben Vaccaro,Jordan Lee,"3/15/26, 10:22 AM",Loved your talk,OUTGOING,https://www.linkedin.com/in/ben,https://www.linkedin.com/in/jordan
+Sam Ortiz,Ben Vaccaro,"4/2/26, 4:05 PM",,INCOMING,https://www.linkedin.com/in/sam,https://www.linkedin.com/in/ben
+'''
+
+
+def test_linkedin_messages_keep_who_and_when_never_content():
+    recs, info = parse_linkedin_messages(LI_MESSAGES, "Ben Vaccaro")
+    by = {r["people"][0]["name"]: r for r in recs}
+    assert set(by) == {"Maya Chen", "Theo Okafor", "Priya Shah"}  # only people you wrote to
+    maya = by["Maya Chen"]
+    assert maya["text"].startswith("1 sent, 1 received") and maya["url"] == "https://www.linkedin.com/in/mayachen"
+    assert maya["when"] == datetime(2026, 3, 2, 9, 0, tzinfo=timezone.utc) and maya["relation"] == "messages"
+    assert not any("Secret" in r["text"] or "merger" in r["text"] for r in recs)
+    assert info == {"messages": 4, "conversations": 3}
+
+
+def test_linkedin_messages_need_the_right_header():
+    with pytest.raises(ValueError, match="messages.csv"):
+        parse_linkedin_messages("a,b\n1,2\n", "Ben Vaccaro")
+
+
+def test_linkedin_invitations_record_direction_without_the_note():
+    recs = parse_linkedin_invitations(LI_INVITES, "Ben Vaccaro")
+    out = {r["people"][0]["name"]: r for r in recs}
+    assert out["Jordan Lee"]["text"] == "You invited Jordan Lee to connect on 2026-03-15."
+    assert out["Sam Ortiz"]["text"] == "Sam Ortiz invited you to connect on 2026-04-02."
+    assert out["Jordan Lee"]["when"] == datetime(2026, 3, 15, 10, 22, tzinfo=timezone.utc)
+    assert not any("talk" in r["text"] for r in recs)

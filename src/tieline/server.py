@@ -345,6 +345,19 @@ class Handler(BaseHTTPRequestHandler):
                 return 200, service.review_update(store, cfg, num(uid, "update"), str(self._body().get("action")))
             case "POST", ["scan"]:
                 return 200, service.scan_page(store, self._body())
+            case "GET", ["research"]:
+                return 200, {"runs": service.list_research(store), "enabled": cfg.research.enabled,
+                             "provider": cfg.research.provider}
+            case "POST", ["research"]:
+                return 201, service.start_research(store, cfg, self._body())
+            case "POST", ["research", "page"]:
+                return 200, service.research_add_page(store, cfg, self._body())
+            case "GET", ["research", rid]:
+                return 200, service.get_research(store, num(rid, "research run"))
+            case "POST", ["research", rid, "page"]:
+                return 200, service.research_page(store, cfg, num(rid, "research run"), self._body())
+            case "POST", ["research", rid, "stop"]:
+                return 200, service.stop_research(store, num(rid, "research run"))
             case "GET", ["agents"]:
                 host = cfg.server.host if cfg.server.host not in ("0.0.0.0", "::") else "127.0.0.1"
                 url = f"http://{host}:{self.server.server_address[1]}/mcp"

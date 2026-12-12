@@ -10,6 +10,7 @@ const MENUS = [
   { id: "tieline-image", title: "Capture image to Tieline", contexts: ["image"] },
   { id: "tieline-shot", title: "Capture page + screenshot to Tieline", contexts: ["page", "selection"] },
   { id: "tieline-scan", title: "Scan page for people (Tieline)", contexts: ["page"] },
+  { id: "tieline-research", title: "Research: add this page (Tieline)", contexts: ["page"] },
 ];
 
 ext.runtime.onInstalled.addListener(async () => {
@@ -79,6 +80,15 @@ async function fetchAsDataUrl(url) {
 }
 
 ext.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId === "tieline-research") {
+    // A page you opened yourself (LinkedIn included): read it now, then ask who it is about.
+    const found = await scanTab(tab.id);
+    const researchPage = { url: found.url || info.pageUrl || tab?.url || "", title: found.title || tab?.title || "",
+                           text: found.text || "", links: found.links || [], structured: found.structured || [] };
+    await ext.storage.session.set({ researchPage });
+    await ext.windows.create({ url: ext.runtime.getURL("research.html?page=1"), type: "popup", width: 520, height: 720 });
+    return;
+  }
   const draft = { url: info.pageUrl || tab?.url || "", title: tab?.title || "", text: "", kind: "page", images: [] };
   switch (info.menuItemId) {
     case "tieline-selection":

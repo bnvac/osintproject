@@ -16,13 +16,16 @@ from typing import Any, Callable
 from . import service as svc
 
 SUPPORTED_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
-SERVER_INFO = {"name": "tieline", "title": "Tieline social intelligence", "version": "0.2.0"}
+SERVER_INFO = {"name": "tieline", "title": "Tieline social intelligence", "version": "0.3.0"}
 INSTRUCTIONS = (
     "Tieline is the user's private map of the people and organisations in their working life. Every fact "
     "carries its source. Use tieline_search and tieline_dossier before writing to or about someone, "
     "tieline_intro_path to find a warm introduction, and tieline_draft_outreach for a first draft in the user's "
     "voice. Do not invent shared history, and never send a message without the user's explicit approval. "
-    "Log real interactions with tieline_log_interaction so the map stays current."
+    "Log real interactions with tieline_log_interaction so the map stays current. When you research someone "
+    "on the web, record each professional fact with tieline_propose_finding and its source URL; the user "
+    "reviews it in Updates. Do not look for or record where anyone lives, their family, age or other "
+    "personal matters: Tieline refuses those."
 )
 
 
@@ -50,6 +53,18 @@ def _str(desc: str, required: bool = False, enum=None) -> dict:
 
 def _int(desc: str, required: bool = False) -> dict:
     return {"type": "integer", "description": desc, "required": required}
+
+
+def _list(desc: str, item: dict) -> dict:
+    return {"type": "array", "description": desc, "items": item, "required": False}
+
+
+_ENTITY = {"type": "object", "properties": {"name": {"type": "string"},
+                                            "kind": {"type": "string", "enum": ["person", "org", "place", "topic"]}},
+           "required": ["name", "kind"], "additionalProperties": False}
+_RELATION = {"type": "object", "properties": {"src": {"type": "string"}, "dst": {"type": "string"},
+                                              "type": {"type": "string", "enum": list(svc.rs.RELATION_TYPES)}},
+             "required": ["src", "dst", "type"], "additionalProperties": False}
 
 
 TOOLS = [
@@ -102,6 +117,23 @@ TOOLS = [
             about=_str("Entity this watch is about (id or name), optional"), label=_str("Short label"),
             interval_hours=_int("How often to check")),
          lambda c, a: svc.add_watch(c.store, c.cfg, a), writes=True, title="Add a watch"),
+    Tool("tieline_propose_finding", "Propose one professional fact you found on the web about someone, with the "
+         "page that states it. It goes to the user's Updates for review, not straight onto the map. Allowed: roles, "
+         "employers, public offices, boards, memberships, education, work connections, and where an organisation is "
+         "(located_in links an org to a place). Refused: homes or where anyone lives, family, age, health, religion, "
+         "politics, sexuality, criminal matters, personal accounts, contact details, and people-search sites.",
+         _s(subject=_str("Full name of the person or organisation this is about", required=True),
+            claim=_str("The fact, in one sentence", required=True),
+            url=_str("The page that states it", required=True),
+            quote=_str("Words copied from that page that support the claim"),
+            category=_str("Kind of fact", enum=svc.rs.CATEGORIES),
+            subject_kind=_str("person (default) or org", enum=("person", "org")),
+            entities=_list("People, organisations and places in the fact", _ENTITY),
+            relations=_list("Links between those entities", _RELATION)),
+         lambda c, a: svc.propose_finding(c.store, c.cfg, c.agent, a), writes=True, title="Propose a finding"),
+    Tool("tieline_research_runs", "Recent research runs the user started from the browser extension, with status "
+         "and how many findings each produced.", _s(),
+         lambda c, a: {"runs": svc.list_research(c.store)}, title="List research runs"),
 ]
 _REQUIRED_INT = {"tieline_review_update": ("id",)}
 
@@ -139,7 +171,7 @@ def _check_args(t: Tool, args: dict) -> str | None:
             return f"unknown argument {k!r}"
         want = props[k]["type"]
         ok = {"string": isinstance(v, str), "integer": isinstance(v, int) and not isinstance(v, bool),
-              "boolean": isinstance(v, bool)}[want]
+              "boolean": isinstance(v, bool), "array": isinstance(v, list) and all(isinstance(x, dict) for x in v)}[want]
         if not ok:
             return f"{k} must be a {want}"
         if "enum" in props[k] and v not in props[k]["enum"]:

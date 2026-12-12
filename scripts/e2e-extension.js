@@ -2,16 +2,29 @@
 //   onboarding (token, skip, sample data, then you / voice / import), extension options, capture with
 //   photos (file picker, a rotated phone JPEG with GPS text in EXIF), right-click image capture
 //   (download and crop fallback), page scan of schema.org data, profile photo upload, and the
-//   Updates / Watches / Agents tabs plus an outreach draft. Fails loudly on any page error.
-// Usage: TIELINE_TOKEN=$(tieline token) [TIELINE_URL=http://127.0.0.1:8765] node scripts/e2e-extension.js [out-dir]
+//   Updates / Watches / Agents tabs plus an outreach draft, then a research run through a fake search
+//   engine and town site in background tabs, and "add this page". Fails loudly on any page error.
+// Usage: TIELINE_TOKEN=$(tieline token) [TIELINE_URL=http://127.0.0.1:8765] [SITE_PORT=8798] \
+//          node scripts/e2e-extension.js [out-dir]
+// The server's config needs [research] search_url = "http://127.0.0.1:<SITE_PORT>/search?q={query}".
 const { chromium } = require('playwright');
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
 
-const EXT = path.resolve(__dirname, '..', 'extension');
+const SRC_EXT = path.resolve(__dirname, '..', 'extension');
 const OUT = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'tieline-e2e-'));
+// A copy whose manifest already grants the optional host access, because a headless browser cannot
+// click the permission prompt. The prompt path itself is the browser's.
+const EXT = path.join(OUT, 'ext');
+fs.cpSync(SRC_EXT, EXT, { recursive: true });
+{
+  const m = JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8'));
+  m.host_permissions = [...m.host_permissions, ...m.optional_host_permissions];
+  fs.writeFileSync(path.join(EXT, 'manifest.json'), JSON.stringify(m, null, 2));
+}
+const SITE_PORT = Number(process.env.SITE_PORT || 0);
 const BASE = process.env.TIELINE_URL || 'http://127.0.0.1:8765';
 const TOKEN = (process.env.TIELINE_TOKEN || '').trim();
 if (!TOKEN) { console.error('set TIELINE_TOKEN (output of `tieline token`)'); process.exit(2); }
@@ -55,7 +68,29 @@ async function api(p, opts = {}) {
   const plainJpeg = Buffer.from(jpegB64, 'base64');                         // 80x40, red left / blue right
   const phoneJpeg = withExif(plainJpeg, 6, 'GPS 42.1234,-71.5678 secret');   // displays rotated: 40x80
   fs.writeFileSync(path.join(OUT, 'phone.jpg'), phoneJpeg);
+  const siteHits = [];
+  const html = (res, body) => { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(body); };
   const site = http.createServer((req, res) => {
+    siteHits.push(req.url);
+    const sitePort = site.address().port;
+    if (req.url.startsWith('/search')) {
+      return html(res, `<title>results</title>
+        <a href="http://localhost:${sitePort}/officials">Rosa Delgado - Town officials</a>
+        <a href="http://localhost:${sitePort}/news/rosa-delgado">Rosa Delgado joins fund board</a>
+        <a href="https://www.spokeo.com/Rosa-Delgado">Rosa Delgado address and phone</a>
+        <a href="https://www.linkedin.com/in/rosa-delgado">Rosa Delgado | LinkedIn</a>
+        <a href="http://127.0.0.1:${sitePort}/search?q=next">Next page</a>`);
+    }
+    if (req.url === '/officials') {
+      return html(res, `<title>Town officials</title>
+        <p>Rosa Delgado, Town Administrator of the Town of Millis, presented the budget.</p>
+        <p>Mayor Robert Hale thanked Rosa Delgado.</p>
+        <p>Rosa Delgado lives at 12 Oak Street with her husband.</p>
+        <a href="/login">Log in</a> <a href="/news/rosa-delgado">Rosa Delgado in the news</a>`);
+    }
+    if (req.url === '/news/rosa-delgado') {
+      return html(res, '<title>Fund news</title><p>Rosa Delgado joined the board of directors of the Millis Community Fund.</p>');
+    }
     if (req.url === '/photo.jpg') { res.writeHead(200, { 'Content-Type': 'image/jpeg' }); return res.end(plainJpeg); }
     if (req.url === '/team') {
       res.writeHead(200, { 'Content-Type': 'text/html' });
@@ -72,7 +107,7 @@ async function api(p, opts = {}) {
     res.writeHead(200, { 'Content-Type': 'text/html' });
     res.end('<h1>Team</h1><figure><img src="/photo.jpg" alt="Jane Doe headshot" width="160" height="80"><figcaption>Jane Doe, CTO</figcaption></figure>');
   });
-  await new Promise((r) => site.listen(0, '127.0.0.1', r));
+  await new Promise((r) => site.listen(SITE_PORT, '127.0.0.1', r));
   const siteUrl = `http://localhost:${site.address().port}`;
 
   let [sw] = ctx.serviceWorkers();
@@ -285,6 +320,53 @@ async function api(p, opts = {}) {
   ok(drafted.startsWith('Subject: Introduction from Alex Morgan') && /Dear Dana/.test(drafted), 'cold contact gets a formal draft');
   ok(drafted.includes('Q3 plan') && !drafted.includes('20 minutes'), 'your goal replaces the default ask');
   await ui.screenshot({ path: path.join(OUT, '9-outreach.png') });
+
+  // 9. Research mode: a fake search engine and town site, read in background tabs.
+  console.log('research');
+  const rp = await ctx.newPage(); watch(rp, 'research');
+  await rp.goto(`chrome-extension://${extId}/research.html`);
+  await rp.fill('#subject', 'Rosa Delgado'); await rp.fill('#context', 'Millis');
+  const pagesBefore = ctx.pages().length;
+  await rp.click('#start');
+  await rp.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById('msg').textContent)
+    || document.getElementById('msg').className === 'error', null, { timeout: 120000 });
+  ok(/^Done/.test(await rp.textContent('#msg')), 'research run finished: ' + await rp.textContent('#counts'));
+  ok(siteHits.some((u) => u.startsWith('/search')) && siteHits.includes('/officials') && siteHits.includes('/news/rosa-delgado'),
+    'searched, then read the result pages in background tabs');
+  ok(!siteHits.includes('/login'), 'low-value links skipped');
+  await rp.waitForTimeout(500);
+  ok(ctx.pages().length === pagesBefore, 'every background tab closed after reading');
+  const found = (await api('/api/updates')).updates.filter((u) => u.research_subject === 'Rosa Delgado');
+  ok(found.length >= 3, `${found.length} research findings waiting in Updates`);
+  ok(!found.some((u) => /Oak Street|husband/.test(u.summary + u.title)), 'home and family never recorded');
+  ok(found.some((u) => (u.proposal.relations || []).some((r) => r.type === 'located_in' && r.src === 'Town of Millis')),
+    'the town is attached to the employer, not the person');
+  await rp.screenshot({ path: path.join(OUT, '10-research.png'), fullPage: true });
+
+  await ui.click('#tabs button[data-tab=updates]');
+  await ui.waitForSelector('#tab-updates .item');
+  ok((await ui.textContent('#tab-updates')).includes('Research: Rosa Delgado'), 'Updates labels research findings');
+  await ui.screenshot({ path: path.join(OUT, '11-research-updates.png'), fullPage: true });
+  await ui.locator('#tab-updates .item', { hasText: 'Town Administrator' }).first().locator('button:has-text("Accept")').click();
+  await ui.waitForFunction(() => !/Rosa Delgado: Town Administrator/.test(document.getElementById('tab-updates').textContent));
+  const g3 = await api('/api/graph');
+  const id3 = Object.fromEntries(g3.nodes.map((n) => [n.name, n.id]));
+  ok(id3['Rosa Delgado'] && id3['Town of Millis'] && id3['Millis'], 'accepting adds Rosa, her employer and its town');
+  ok(g3.edges.some((e) => [e.source, e.target].includes(id3['Rosa Delgado']) && e.types.includes('holds_office')), 'holds_office tie saved');
+
+  // 10. "Research: add this page" on a page you opened yourself.
+  await tab.goto(siteUrl + '/officials');
+  const offTab = await sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u).id, siteUrl + '/officials');
+  await sw.evaluate(async (id) => {
+    const f = await scanTab(id);
+    await chrome.storage.session.set({ researchPage: { url: f.url, title: f.title, text: f.text, links: f.links, structured: f.structured } });
+  }, offTab);
+  const mp = await ctx.newPage(); watch(mp, 'research-page');
+  await mp.goto(`chrome-extension://${extId}/research.html?page=1`);
+  ok((await mp.textContent('#purl')) === siteUrl + '/officials' && await mp.isHidden('#start'), 'add-this-page shows the page, no browsing');
+  await mp.fill('#subject', 'Robert Hale'); await mp.click('#addpage');
+  await mp.waitForFunction(() => /Added|Nothing new|error/.test(document.getElementById('msg').textContent + document.getElementById('msg').className));
+  ok(/^Added/.test(await mp.textContent('#msg')), 'a page you opened adds findings: ' + await mp.textContent('#log'));
 
   ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join('; ') : ''));
   console.log('screenshots in', OUT);

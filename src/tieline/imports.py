@@ -23,7 +23,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-KINDS = ("linkedin", "vcard", "ics", "mail")
+KINDS = ("linkedin", "linkedin_messages", "linkedin_invitations", "vcard", "ics", "mail")
 _NOREPLY = re.compile(r"(no-?reply|do-?not-?reply|notifications?|mailer-daemon|bounce|newsletter|news|info|support)",
                       re.I)
 
@@ -80,6 +80,96 @@ def parse_linkedin_csv(text: str) -> list[dict]:
             "title": f"LinkedIn connection: {name}", "text": "\n".join(x for x in text_lines if x),
             "when": _linkedin_date(row.get("Connected On") or ""), "tags": ["import", "linkedin"],
             "relation": "knows", "people": [person],
+        })
+    return out
+
+
+def _csv_from(text: str, first_col: str, what: str) -> csv.DictReader:
+    lines = text.lstrip("\ufeff").splitlines()
+    start = next((i for i, line in enumerate(lines) if line.casefold().startswith(first_col.casefold() + ",")), None)
+    if start is None:
+        raise ValueError(f"not a LinkedIn {what}: no '{first_col},...' header row")
+    reader = csv.DictReader(io.StringIO("\n".join(lines[start:])))
+    reader.fieldnames = [f.strip().upper() for f in reader.fieldnames or []]
+    return reader
+
+
+def _same(a: str, b: str) -> bool:
+    return re.sub(r"\s+", " ", a).strip().casefold() == re.sub(r"\s+", " ", b).strip().casefold()
+
+
+def parse_linkedin_messages(text: str, self_name: str) -> tuple[list[dict], dict]:
+    """messages.csv from LinkedIn's full data export. Who and when only: CONTENT and SUBJECT are never read."""
+    rows = list(_csv_from(text, "CONVERSATION ID", "messages.csv"))
+    senders = Counter((r.get("FROM") or "").strip() for r in rows if (r.get("FROM") or "").strip())
+    me = self_name if any(_same(f, self_name) for f in senders) else (senders.most_common(1)[0][0] if senders else "")
+    people: dict[str, dict] = {}
+
+    def touch(name: str, url: str, when, field: str) -> None:
+        name = _clean_name(name)
+        if not name or _same(name, me):
+            return
+        key = url or name.casefold()
+        p = people.setdefault(key, {"name": name, "url": url, "sent": 0, "received": 0, "last": None})
+        p[field] += 1
+        if when and (p["last"] is None or when > p["last"]):
+            p["last"] = when
+
+    for r in rows:
+        when = None
+        raw = (r.get("DATE") or "").strip().removesuffix(" UTC")
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+            try:
+                when = datetime.strptime(raw, fmt).replace(tzinfo=timezone.utc)
+                break
+            except ValueError:
+                continue
+        frm = (r.get("FROM") or "").strip()
+        if _same(frm, me):
+            names = [n for n in (r.get("TO") or "").split(",") if n.strip()]
+            urls = [u.strip() for u in (r.get("RECIPIENT PROFILE URLS") or "").split(",") if u.strip()]
+            for i, name in enumerate(names):
+                touch(name, urls[i] if len(urls) == len(names) else "", when, "sent")
+        else:
+            touch(frm, (r.get("SENDER PROFILE URL") or "").strip(), when, "received")
+
+    out = []
+    for key, p in sorted(people.items()):
+        if p["sent"] == 0:
+            continue  # never wrote to them: recruiters, sales pitches, cold inbound
+        last = p["last"]
+        out.append({
+            "key": f"linkedin-messages:{key}", "kind": "email", "url": p["url"] or "import:linkedin_messages",
+            "title": f"LinkedIn messages with {p['name']}",
+            "text": f"{p['sent']} sent, {p['received']} received." + (f" Last message {last.date().isoformat()}." if last else ""),
+            "when": last, "tags": ["import", "linkedin"], "relation": "messages", "people": [{"name": p["name"]}],
+            "replace": True,
+        })
+    return out, {"messages": len(rows), "conversations": len({r.get("CONVERSATION ID") for r in rows})}
+
+
+def parse_linkedin_invitations(text: str, self_name: str) -> list[dict]:
+    """Invitations.csv: who invited whom and when. The invitation note is never read."""
+    out = []
+    for r in _csv_from(text, "From", "Invitations.csv"):
+        outgoing = (r.get("DIRECTION") or "").strip().upper() == "OUTGOING"
+        name = _clean_name(r.get("TO" if outgoing else "FROM") or "")
+        url = (r.get("INVITEEPROFILEURL" if outgoing else "INVITERPROFILEURL") or "").strip()
+        if not name or _same(name, self_name):
+            continue
+        when = None
+        for fmt in ("%m/%d/%y, %I:%M %p", "%m/%d/%Y, %I:%M %p", "%Y-%m-%d %H:%M:%S", "%m/%d/%y"):
+            try:
+                when = datetime.strptime((r.get("SENT AT") or "").strip(), fmt).replace(tzinfo=timezone.utc)
+                break
+            except ValueError:
+                continue
+        on = f" on {when.date().isoformat()}" if when else ""
+        out.append({
+            "key": f"linkedin-invite:{url or name.casefold()}:{'out' if outgoing else 'in'}", "kind": "import",
+            "url": url or "import:linkedin_invitations", "title": f"LinkedIn invitation: {name}",
+            "text": f"You invited {name} to connect{on}." if outgoing else f"{name} invited you to connect{on}.",
+            "when": when, "tags": ["import", "linkedin"], "relation": "linkedin_invite", "people": [{"name": name}],
         })
     return out
 

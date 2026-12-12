@@ -55,3 +55,26 @@ formal_relations = ["invested_in", "board_member_of", "board", "advises"]   # th
 
 [imports]
 max_attendees = 25          # calendar events with more attendees than this are skipped (all-hands, webinars)
+
+[research]
+# Research mode: you start a run on one person or org; the extension opens search results and pages in
+# background tabs of YOUR browser and sends what is visible to this server, which keeps only professional
+# and public-role facts (roles, offices, boards, memberships, education, work locations, co-mentions).
+# Homes, family, age, personal accounts and special categories are dropped in code, whatever the reader
+# returns. People-search and data-broker sites are refused outright. Findings land in Updates for review.
+enabled = true
+provider = "none"           # "none": built-in heuristic reader (offline); "anthropic": Claude reads each page
+model = "claude-opus-5-5"
+effort = "medium"           # low | medium | high | xhigh | max
+api_key_env = "ANTHROPIC_API_KEY"   # the key is never read from this file
+# api_key_file = "/run/secrets/anthropic-api-key"   # sops-nix / agenix; the env var wins if both are set
+api_url = "https://api.anthropic.com/v1/messages"
+fallbacks = true            # let the API retry a refused request on a fallback model
+max_pages = 25              # pages read per run (search result pages not counted)
+max_searches = 4
+max_pages_per_host = 5
+max_text_chars = 60000      # per page sent to the reader
+search_url = "https://html.duckduckgo.com/html/?q={query}"
+# blocked_domains = ["facebook.com", "instagram.com"]   # skipped when browsing on its own (default: big social networks)
+delay_ms = 1500             # pause between pages
+page_timeout_ms = 25000

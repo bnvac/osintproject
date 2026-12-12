@@ -39,9 +39,10 @@ def _parser() -> argparse.ArgumentParser:
     me = sub.add_parser("me", help="tell Tieline who you are (the centre of your map)")
     me.add_argument("name", nargs="?", help="your full name; omit to print the current one")
     me.add_argument("--email", action="append", default=None, help="an address you send mail from (repeatable)")
-    im = sub.add_parser("import", help="import data you own: linkedin, vcard, ics or mail")
-    im.add_argument("kind", choices=["linkedin", "vcard", "ics", "mail"])
-    im.add_argument("file", type=Path, help="Connections.csv, contacts.vcf, calendar.ics or an mbox file")
+    im = sub.add_parser("import", help="import data you own: LinkedIn export files, vcard, ics or mail")
+    im.add_argument("kind", choices=["linkedin", "linkedin_messages", "linkedin_invitations", "vcard", "ics", "mail"])
+    im.add_argument("file", type=Path, help="Connections.csv, messages.csv, Invitations.csv, contacts.vcf, "
+                                            "calendar.ics or an mbox file")
     w = sub.add_parser("watch", help="list watchlists, or check the due ones now")
     w.add_argument("action", choices=["list", "run"])
     mc = sub.add_parser("mcp", help="MCP server over stdio for agents (bridges to a running `tieline serve`)")
@@ -53,9 +54,23 @@ def _store(cfg) -> Store:
     return Store(cfg.paths.data_dir / "tieline.sqlite3", cfg.paths.data_dir / "media")
 
 
+def _check_research(cfg) -> None:
+    """With a model provider configured, a missing key is a startup error, not a surprise mid-run."""
+    import os
+
+    from .research import ResearchError, make_extractor
+
+    if cfg.research.enabled and cfg.research.provider != "none":
+        try:
+            make_extractor(cfg.research, os.environ)
+        except ResearchError as e:
+            raise ConfigError(str(e)) from None
+
+
 def _serve(cfg) -> int:
     from .server import make_server
 
+    _check_research(cfg)
     token = resolve_token(cfg)
     srv = make_server(cfg, token)
     log = logging.getLogger("tieline")

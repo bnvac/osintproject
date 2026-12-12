@@ -6,8 +6,10 @@ let
   cfg = config.services.tieline;
   toml = pkgs.formats.toml { };
   configFile = toml.generate "tieline.toml" cfg.settings;
-  # Watchlists make outbound HTTPS requests; only then wait for the network and pin the CA bundle.
-  watching = (cfg.settings.watch or { }).enabled or false;
+  # Watchlists and a Claude research reader make outbound HTTPS requests; only then wait for the
+  # network and pin the CA bundle.
+  watching = ((cfg.settings.watch or { }).enabled or false)
+    || (((cfg.settings.research or { }).provider or "none") != "none");
 in
 {
   options.services.tieline = {
@@ -79,6 +81,10 @@ in
             user_agent = "tieline (you@example.com)";   # SEC EDGAR requires a contact
             min_interval_hours = 6;
           };
+          research = {                       # page reader for research runs; "none" stays offline
+            provider = "anthropic";
+            api_key_file = "/run/secrets/anthropic-api-key";   # sops-nix/agenix, readable by the service user
+          };
         }
       '';
       description = "Rendered to /etc/tieline/config.toml. See config.example.toml for every key.";
@@ -129,7 +135,7 @@ in
         ProtectClock = true;
         ProtectHostname = true;
         ProtectProc = "invisible";
-        # AF_INET/6 also carry watchlist fetches. The app itself refuses private and loopback
+        # AF_INET/6 also carry watchlist fetches and research reader calls. The app itself refuses private and loopback
         # targets (SSRF guard), so no IPAddressDeny is needed for that.
         RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
         RestrictNamespaces = true;

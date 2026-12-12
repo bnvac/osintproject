@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tieline research</title>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body class="research">
+  <header><strong>Tieline</strong> <span class="pill">research</span></header>
+  <p class="muted">Reads public pages in background tabs of this browser and proposes professional facts: roles,
+    offices, boards, education, and who someone works with. It never looks for homes, family, age or other
+    personal matters, never reads people-search sites, and only reads LinkedIn pages you open yourself.
+    Findings wait in Tieline's Updates until you accept them.</p>
+
+  <section id="pagemode" hidden>
+    <h3>Add this page</h3>
+    <div class="title" id="ptitle"></div>
+    <div class="url muted" id="purl"></div>
+  </section>
+
+  <label>Who <input id="subject" placeholder="Full name, e.g. Dana Whitfield" maxlength="120"></label>
+  <div class="row">
+    <select id="kind" aria-label="Kind"><option value="person">person</option><option value="org">organisation</option></select>
+    <input id="context" placeholder="What you know: employer, town, field (optional)" maxlength="300">
+  </div>
+  <label id="seedlabel">Start from these pages (optional, one URL per line)
+    <textarea id="seeds" rows="2" placeholder="https://www.example.gov/officials"></textarea></label>
+
+  <div class="row end">
+    <span id="msg" class="muted"></span>
+    <button id="stop" type="button" hidden>Stop</button>
+    <button id="addpage" type="button" class="primary" hidden>Add page</button>
+    <button id="start" type="button" class="primary">Start research</button>
+  </div>
+
+  <div id="progress" hidden>
+    <h3>Progress <span id="counts" class="muted small-note"></span></h3>
+    <ol id="log" class="log"></ol>
+  </div>
+
+  <h3>Recent runs</h3>
+  <ul id="runs" class="log"></ul>
+  <script src="shared.js"></script>
+  <script src="research.js"></script>
+</body>
+</html>

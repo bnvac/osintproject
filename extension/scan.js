@@ -1,9 +1,10 @@
 "use strict";
-// Injected into the page only when the user asks to scan it. Reads the structured data a site
-// already publishes about people and organisations (schema.org JSON-LD and microdata) plus the
-// visible text. Nothing is fetched; the result goes back to the extension as the script's value.
+// Injected into a page only when you scan it, add it to research, or a research run you started
+// opens it. Reads the structured data a site already publishes about people and organisations
+// (schema.org JSON-LD and microdata), the visible text and the page's links. Nothing is fetched;
+// the result goes back to the extension as the script's value.
 (() => {
-  const MAX_TEXT = 20000, MAX_ITEMS = 100;
+  const MAX_TEXT = 60000, MAX_ITEMS = 100, MAX_LINKS = 400;
   const out = [];
   const str = (v) => (typeof v === "string" ? v : v && typeof v === "object" ? String(v.name || v["@value"] || "") : "")
     .replace(/\s+/g, " ").trim();
@@ -47,5 +48,16 @@
 
   const meta = document.querySelector('meta[name="description"]')?.content || "";
   const body = (document.body?.innerText || "").replace(/\n{3,}/g, "\n\n");
-  return { structured: out, text: ((meta ? meta + "\n\n" : "") + body).slice(0, MAX_TEXT) };
+  const links = [];
+  const seen = new Set();
+  for (const a of document.querySelectorAll("a[href]")) {
+    if (links.length >= MAX_LINKS) break;
+    const href = a.href;
+    if (!/^https?:/i.test(href) || seen.has(href)) continue;
+    seen.add(href);
+    links.push({ href, text: (a.innerText || a.getAttribute("aria-label") || a.title || "").replace(/\s+/g, " ").trim().slice(0, 200) });
+  }
+  const full = (meta ? meta + "\n\n" : "") + body;
+  return { structured: out, text: full.slice(0, MAX_TEXT), truncated: full.length > MAX_TEXT, links,
+           url: location.href, title: document.title || "" };
 })();

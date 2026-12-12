@@ -7,11 +7,14 @@ policy and provenance apply the same way to the extension, imports and agents.
 from __future__ import annotations
 
 import copy
+import os
 import re
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import imports as imp
+from . import research as rs
 from .config import Config
 from .extract import extract_identifiers, redact_hard_identifiers, sensitive_categories, suggest_entities
 from .imaging import ImageError, decode_data_url, strip_metadata
@@ -21,7 +24,7 @@ from .store import KINDS, UPDATE_STATUSES, WATCH_KINDS, Store, normalize
 from .watch import match_entities, news_feed_url
 
 MAX_IMAGES = 20
-SOURCE_KINDS_FOR_HOOK = ("selection", "page", "link", "image", "screenshot", "watch", "agent")
+SOURCE_KINDS_FOR_HOOK = ("selection", "page", "link", "image", "screenshot", "watch", "agent", "research")
 CONTACT_KINDS = ("meeting", "email", "agent")
 
 
@@ -385,6 +388,10 @@ def run_import(store: Store, cfg: Config, kind: str, *, text: str | None = None,
     try:
         if kind == "linkedin":
             records = imp.parse_linkedin_csv(text or "")
+        elif kind == "linkedin_messages":
+            records, info = imp.parse_linkedin_messages(text or "", me["name"])
+        elif kind == "linkedin_invitations":
+            records = imp.parse_linkedin_invitations(text or "", me["name"])
         elif kind == "vcard":
             records = imp.parse_vcards(text or "")
         elif kind == "ics":
@@ -484,8 +491,15 @@ def review_update(store: Store, cfg: Config, update_id: int, action: str) -> dic
         raise ApiError(400, "action must be accept or dismiss")
     if u["status"] == "accepted":
         return {"id": update_id, "status": "accepted", "capture_id": u["capture_id"]}
-    payload = {"url": u["url"], "title": u["title"], "text": u["summary"], "kind": "watch", "tags": ["watch"],
-               "entities": [{"name": e["name"], "kind": e["kind"]} for e in u["entities"]]}
+    prop = u.get("proposal") or {}
+    if prop.get("entities"):
+        kind = "research" if u.get("origin") == "research" else "agent"
+        tags = [kind] + ([u["origin"].split(":", 1)[1]] if u.get("origin", "").startswith("agent:") else [])
+        payload = {"url": u["url"], "title": u["title"], "text": u["summary"], "kind": kind, "tags": tags,
+                   "entities": prop["entities"], "relations": prop.get("relations", [])}
+    else:
+        payload = {"url": u["url"], "title": u["title"], "text": u["summary"], "kind": "watch", "tags": ["watch"],
+                   "entities": [{"name": e["name"], "kind": e["kind"]} for e in u["entities"]]}
     kwargs = prepare_capture(payload, cfg)
     found = datetime.fromisoformat(u["found_at"])
     cap = store.add_capture(**kwargs, captured_at=found)
@@ -569,3 +583,328 @@ def scan_page(store: Store, payload: dict) -> dict:
     known = [{"id": e["id"], "name": e["name"], "kind": e["kind"]} for e in ents if e["id"] in known_ids]
     return {"structured": found, "suggestions": suggestions, "known": known,
             "sensitive": sorted(sensitive_categories(text))}
+
+
+# ---- research mode ---------------------------------------------------------------------------
+#
+# The extension asks for the next URL, opens it in a background tab of your browser, and posts back
+# the page. Each page becomes findings in Updates; nothing reaches the map until you accept one.
+
+_research_lock = threading.Lock()
+
+
+def _subject(body: dict) -> tuple[str, str, str]:
+    subject = re.sub(r"\s+", " ", str(body.get("subject") or "")).strip()
+    kind = body.get("subject_kind") or "person"
+    context = re.sub(r"\s+", " ", str(body.get("context") or "")).strip()
+    if not subject or len(subject) > 120 or not normalize(subject):
+        raise ApiError(400, "subject is required: the full name of a person or organisation (120 characters max)")
+    if kind not in rs.SUBJECT_KINDS:
+        raise ApiError(400, f"subject_kind must be one of {', '.join(rs.SUBJECT_KINDS)}")
+    if len(context) > 300:
+        raise ApiError(400, "context must be under 300 characters")
+    why = rs.line_violation(f"{subject} {context}")
+    if why:
+        raise ApiError(422, f"research stays on professional facts; this request asks about {why.replace('_', ' ')}. "
+                            "Tieline does not look for homes, family, age or sensitive categories.")
+    return subject, kind, context
+
+
+def _extractor(cfg: Config, extractor):
+    if extractor is not None:
+        return extractor
+    try:
+        return rs.make_extractor(cfg.research, os.environ)
+    except rs.ResearchError as e:
+        raise ApiError(409, str(e)) from None
+
+
+def _summary(run: dict) -> dict:
+    st = run["state"]
+    return {"id": run["id"], "subject": run["subject"], "subject_kind": run["subject_kind"],
+            "context": run["context"], "status": run["status"], "pages": run["pages"], "findings": run["findings"],
+            "error": run["error"], "created_at": run["created_at"], "updated_at": run["updated_at"],
+            "queued": len(st.get("queue", [])), "log": st.get("log", [])[-50:],
+            "dropped": st.get("dropped", {}), "pending": st.get("pending")}
+
+
+def _next(cfg: Config, st: dict, pages: int) -> dict | None:
+    """Pop the most promising unread URL, or None when the run is over."""
+    rc = cfg.research
+    if pages >= rc.max_pages:
+        return None
+    visited = set(st["visited"])
+    queue = sorted(st["queue"], key=lambda q: (-q["score"], q["seq"]))
+    while queue:
+        item = queue.pop(0)
+        host = rs.host_of(item["url"])
+        if item["url"] in visited or rs.refusal_for(item["url"], rc.blocked_domains, manual=False):
+            continue
+        if item["kind"] == "page" and st["hosts"].get(host, 0) >= rc.max_pages_per_host:
+            continue
+        st["queue"] = queue
+        st["pending"] = {"url": item["url"], "kind": item["kind"]}
+        return {"url": item["url"], "kind": item["kind"], "why": item.get("why", ""),
+                "delay_ms": rc.delay_ms, "timeout_ms": rc.page_timeout_ms}
+    st["queue"] = []
+    return None
+
+
+def _enqueue(st: dict, url: str, kind: str, score: int, why: str) -> None:
+    if url in st["visited"] or any(q["url"] == url for q in st["queue"]):
+        for q in st["queue"]:
+            if q["url"] == url and q["score"] < score:
+                q["score"], q["why"] = score, why
+        return
+    st["seq"] = st.get("seq", 0) + 1
+    st["queue"].append({"url": url, "kind": kind, "score": score, "why": why, "seq": st["seq"]})
+    st["queue"] = sorted(st["queue"], key=lambda q: (-q["score"], q["seq"]))[:300]
+
+
+def start_research(store: Store, cfg: Config, body: dict) -> dict:
+    if not cfg.research.enabled:
+        raise ApiError(409, "research is turned off (research.enabled = false)")
+    if not isinstance(body, dict):
+        raise ApiError(400, "body must be a JSON object")
+    subject, kind, context = _subject(body)
+    if cfg.research.provider != "none":
+        _extractor(cfg, None)  # no key: fail before any tab opens
+    st = {"queue": [], "visited": [], "hosts": {}, "known": [], "log": [], "dropped": {}, "pending": None, "seq": 0,
+          "search_host": rs.host_of(cfg.research.search_url)}
+    seeds = body.get("seed_urls") or []
+    if not isinstance(seeds, list) or len(seeds) > 10:
+        raise ApiError(400, "seed_urls must be a list of up to 10 URLs")
+    for raw in seeds:
+        url = rs.normalize_link(str(raw))
+        if not url:
+            raise ApiError(400, "seed_urls must be http(s) URLs")
+        why = rs.refusal_for(url, cfg.research.blocked_domains, manual=False)
+        if why:
+            raise ApiError(422, f"{rs.host_of(url)}: {why}")
+        _enqueue(st, url, "page", 100, "you gave this URL")
+    for i, url in enumerate(rs.search_urls(subject, context, cfg.research.search_url, cfg.research.max_searches)):
+        _enqueue(st, url, "search", 50 - i, "web search")
+    with _research_lock:
+        rid = store.add_research(subject=subject, subject_kind=kind, context=context, state=st)
+        nxt = _next(cfg, st, 0)
+        store.save_research(rid, status="running" if nxt else "done", state=st, pages=0, findings=0)
+    return {"id": rid, "next": nxt, "provider": cfg.research.provider}
+
+
+def _page_payload(cfg: Config, body: dict) -> dict:
+    if not isinstance(body, dict):
+        raise ApiError(400, "body must be a JSON object")
+    url = rs.normalize_link(str(body.get("url") or ""))
+    if not url:
+        raise ApiError(400, "url must be the http(s) address of the page that was read")
+    text = str(body.get("text") or "")
+    limit = cfg.research.max_text_chars
+    links = []
+    for item in (body.get("links") or [])[:1000]:
+        if isinstance(item, dict):
+            href, label = item.get("href"), str(item.get("text") or "")[:200]
+        else:
+            href, label = item, ""
+        norm = rs.normalize_link(str(href or ""), url)
+        if norm:
+            links.append({"url": norm, "text": re.sub(r"\s+", " ", label).strip()})
+    structured = body.get("structured") or []
+    if not isinstance(structured, list):
+        raise ApiError(400, "structured must be a list")
+    return {"url": url, "title": str(body.get("title") or "")[:300], "text": text[:limit],
+            "truncated": len(text) > limit, "links": links, "structured": structured[:100]}
+
+
+def _extract(cfg: Config, run: dict, page: dict, extractor, known: list[str]) -> tuple[list[dict], dict, list[str], str]:
+    """(kept findings, dropped counts, follow URLs, note)."""
+    subject, kind = run["subject"], run["subject_kind"]
+    follow, note, raw = [], "", []
+    if extractor is None:
+        raw = rs.heuristic_findings(page, subject, kind)
+    else:
+        offered = [x["url"] for x in page["links"]][:150]
+        out = extractor({"url": page["url"], "title": page["title"], "text": page["text"]}, subject,
+                        run["context"], offered)
+        same = out.get("same_subject")
+        if same == "no":
+            return [], {"off_subject": len(out.get("findings") or [])}, [], "the model judged this page to be about someone else"
+        if same == "unsure":
+            note = "The model was not sure this page is about the same person."
+        raw = out.get("findings") or []
+        follow = [u for u in out.get("follow") or [] if u in offered][:8]
+    kept, dropped = [], {}
+    for f in raw[:40]:
+        ok, why = rs.filter_finding(f, subject=subject, subject_kind=kind, known=known)
+        if ok:
+            kept.append(ok)
+        else:
+            dropped[why] = dropped.get(why, 0) + 1
+    return kept, dropped, follow, note
+
+
+def _record_findings(store: Store, run: dict, page: dict, kept: list[dict], note: str, origin: str = "research",
+                     research_id: int | None = None) -> int:
+    added = 0
+    now = datetime.now(timezone.utc)
+    for f in kept:
+        summary = (f'"{f["quote"]}"' if f["quote"] else "") + (f"\n\n{note}" if note else "")
+        summary += f"\n\nPage: {page['title']}" if page.get("title") else ""
+        ids = [i for i in (store.find_entity(e["name"], e["kind"]) for e in f["entities"]) if i is not None]
+        uid = store.add_update(None, url=page["url"], title=f["claim"], summary=summary.strip(), entity_ids=ids,
+                               fingerprint=rs.fingerprint(run["subject"], f, page["url"]), found_at=now,
+                               research_id=research_id, origin=origin, category=f["category"],
+                               proposal={"entities": f["entities"], "relations": f["relations"]})
+        added += uid is not None
+    return added
+
+
+def research_page(store: Store, cfg: Config, rid: int, body: dict, extractor=None) -> dict:
+    """The extension read the page we asked for. Returns what was found and the next URL."""
+    page = _page_payload(cfg, body)
+    run = store.get_research(rid)
+    if run is None:
+        raise ApiError(404, "no such research run")
+    if run["status"] != "running":
+        return {"added": 0, "next": None, "status": run["status"], "pages": run["pages"], "findings": run["findings"]}
+    ext = _extractor(cfg, extractor)
+    st = run["state"]
+    pending = st.get("pending") or {}
+    kind = pending.get("kind", "page")
+    entry = {"url": page["url"], "kind": kind, "added": 0}
+    for u in {page["url"], pending.get("url")} - {None}:
+        if u not in st["visited"]:
+            st["visited"].append(u)
+    refusal = rs.refusal_for(page["url"], cfg.research.blocked_domains, manual=False)
+    added, error = 0, None
+    if refusal:
+        entry["skipped"] = refusal  # a redirect landed somewhere research does not read
+    elif kind == "search":
+        for link in page["links"]:
+            if rs.host_of(link["url"]) == st["search_host"] or rs.refusal_for(link["url"], cfg.research.blocked_domains,
+                                                                               manual=False):
+                continue
+            score = rs.score_link(link["url"], link["text"], run["subject"], st["known"]) + 5
+            if score > 0:
+                _enqueue(st, link["url"], "page", score, "search result")
+    else:
+        host = rs.host_of(page["url"])
+        st["hosts"][host] = st["hosts"].get(host, 0) + 1
+        try:
+            kept, dropped, follow, note = _extract(cfg, run, page, ext, st["known"])
+        except rs.ResearchError as e:
+            kept, dropped, follow, note, error = [], {}, [], "", str(e)
+            entry["error"] = error
+        if page["truncated"]:
+            entry["truncated"] = True
+        added = _record_findings(store, run, page, kept, note, research_id=rid)
+        entry["added"] = added
+        if dropped:
+            entry["dropped"] = dropped
+            for k, v in dropped.items():
+                st["dropped"][k] = st["dropped"].get(k, 0) + v
+        for f in kept:
+            for e in f["entities"]:
+                if e["kind"] in ("person", "org") and normalize(e["name"]) not in st["known"]:
+                    st["known"].append(normalize(e["name"]))
+        st["known"] = st["known"][:200]
+        for link in page["links"]:
+            if rs.refusal_for(link["url"], cfg.research.blocked_domains, manual=False):
+                continue
+            score = rs.score_link(link["url"], link["text"], run["subject"], st["known"], page["url"])
+            if link["url"] in follow:
+                score += 6
+            if score >= 3:
+                _enqueue(st, link["url"], "page", score, "the model suggested it" if link["url"] in follow
+                         else "linked from a page that mentions them")
+    st["log"] = (st["log"] + [entry])[-100:]
+    with _research_lock:
+        current = store.get_research(rid)
+        if current is None or current["status"] != "running":
+            return {"added": added, "next": None, "status": current["status"] if current else "stopped",
+                    "pages": run["pages"] + 1, "findings": run["findings"] + added}
+        pages, findings = run["pages"] + 1, run["findings"] + added
+        nxt = _next(cfg, st, pages)
+        if nxt is None:
+            st["pending"] = None
+        store.save_research(rid, status="running" if nxt else "done", state=st, pages=pages, findings=findings,
+                            error=error)
+    return {"added": added, "dropped": entry.get("dropped", {}), "error": error, "next": nxt,
+            "status": "running" if nxt else "done", "pages": pages, "findings": findings}
+
+
+def research_add_page(store: Store, cfg: Config, body: dict, extractor=None) -> dict:
+    """A page you opened yourself (LinkedIn included). Same pipeline, no browsing."""
+    if not isinstance(body, dict):
+        raise ApiError(400, "body must be a JSON object")
+    subject, kind, context = _subject(body)
+    page = _page_payload(cfg, body)
+    refusal = rs.refusal_for(page["url"], cfg.research.blocked_domains, manual=True)
+    if refusal:
+        raise ApiError(422, refusal)
+    ext = _extractor(cfg, extractor)
+    st = {"queue": [], "visited": [page["url"]], "hosts": {}, "known": [], "log": [], "dropped": {}, "pending": None}
+    rid = store.add_research(subject=subject, subject_kind=kind, context=context, state=st, status="done")
+    run = store.get_research(rid)
+    error = None
+    try:
+        kept, dropped, _, note = _extract(cfg, run, page, ext, [])
+    except rs.ResearchError as e:
+        kept, dropped, note, error = [], {}, "", str(e)
+    added = _record_findings(store, run, page, kept, note, research_id=rid)
+    st["dropped"] = dropped
+    st["log"] = [{"url": page["url"], "kind": "manual", "added": added, **({"dropped": dropped} if dropped else {}),
+                  **({"error": error} if error else {})}]
+    store.save_research(rid, status="done", state=st, pages=1, findings=added, error=error)
+    return {"research_id": rid, "added": added, "dropped": dropped, "error": error}
+
+
+def stop_research(store: Store, rid: int) -> dict:
+    with _research_lock:
+        run = store.get_research(rid)
+        if run is None:
+            raise ApiError(404, "no such research run")
+        if run["status"] == "running":
+            st = run["state"]
+            st["pending"] = None
+            store.save_research(rid, status="stopped", state=st, pages=run["pages"], findings=run["findings"],
+                                error=run["error"])
+    return _summary(store.get_research(rid))
+
+
+def get_research(store: Store, rid: int) -> dict:
+    run = store.get_research(rid)
+    if run is None:
+        raise ApiError(404, "no such research run")
+    return _summary(run)
+
+
+def list_research(store: Store, limit: int = 20) -> list[dict]:
+    return [{k: v for k, v in _summary(r).items() if k not in ("log", "pending")}
+            for r in store.list_research(max(1, min(int(limit), 200)))]
+
+
+def propose_finding(store: Store, cfg: Config, agent: str, args: dict) -> dict:
+    """An agent that browsed on its own proposes a sourced finding. Same line, lands in Updates for review."""
+    subject, kind, _ = _subject(args)
+    url = rs.normalize_link(str(args.get("url") or ""))
+    if not url:
+        raise ApiError(400, "url is required: the page that states this finding")
+    refusal = rs.refusal_for(url, cfg.research.blocked_domains, manual=True)
+    if refusal:
+        raise ApiError(422, refusal)
+    ents, rels = args.get("entities") or [], args.get("relations") or []
+    if not isinstance(ents, list) or not isinstance(rels, list):
+        raise ApiError(400, "entities and relations must be lists")
+    finding, why = rs.filter_finding({"category": args.get("category"), "claim": args.get("claim"),
+                                      "quote": args.get("quote"), "entities": ents, "relations": rels},
+                                     subject=subject, subject_kind=kind)
+    if finding is None:
+        reasons = {"family": "it is about family", "residence": "it is about where someone lives",
+                   "age": "it is about age or birth date", "sensitive": "it touches a sensitive category",
+                   "off_subject": "it does not name the subject", "empty": "it has no claim or entities"}
+        raise ApiError(422, f"not recorded: {reasons.get(why, why)}")
+    tag = _agent_tag(agent)
+    run = {"subject": subject}
+    added = _record_findings(store, run, {"url": url, "title": ""}, [finding], f"Proposed by {tag}.",
+                             origin=f"agent:{tag}")
+    return {"recorded": bool(added), "duplicate": not added, "finding": finding}

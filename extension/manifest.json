@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Tieline Capture",
-  "version": "0.2.0",
-  "description": "Clip snippets, pages, photos and screenshots, or scan a page's people data, into your local Tieline graph.",
+  "version": "0.3.0",
+  "description": "Clip snippets, pages, photos and screenshots, scan a page's people data, or research a person's professional footprint, into your local Tieline graph.",
   "permissions": [
     "activeTab",
     "contextMenus",
@@ -38,7 +38,11 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "tieline-capture@localhost",
-      "strict_min_version": "121.0"
+      "strict_min_version": "128.0"
     }
-  }
+  },
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ]
 }

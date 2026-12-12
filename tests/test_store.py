@@ -297,5 +297,5 @@ def test_migrates_v1_database(tmp_path):
     assert s.get_entity(1)["tone"] is None
     s.add_capture(url="x", import_key="k", entities=[{"name": "Jane Doe", "kind": "person"}])
     assert s.capture_by_import_key("k") is not None
-    assert s.db.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert s.db.execute("PRAGMA user_version").fetchone()[0] == 3
     s.close()

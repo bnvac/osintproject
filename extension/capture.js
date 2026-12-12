@@ -294,3 +294,8 @@ $("save").addEventListener("click", async () => {
     await scan();
   }
 })();
+
+$("research").addEventListener("click", () => {
+  ext.tabs.create({ url: ext.runtime.getURL("research.html") });
+  if (!standalone) window.close();
+});

@@ -17,8 +17,9 @@ from typing import Any, Iterable
 KINDS = ("person", "org", "place", "topic")
 IMAGE_ROLES = ("photo", "screenshot")
 IMAGE_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 UPDATE_STATUSES = ("pending", "accepted", "dismissed")
+RESEARCH_STATUSES = ("running", "done", "stopped")
 WATCH_KINDS = ("rss", "page", "edgar")
 
 _SCHEMA = """
@@ -92,9 +93,26 @@ CREATE TABLE IF NOT EXISTS watches (
     state TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS research (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject TEXT NOT NULL,
+    subject_kind TEXT NOT NULL DEFAULT 'person',
+    context TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'running',
+    pages INTEGER NOT NULL DEFAULT 0,
+    findings INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL DEFAULT '{}',
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS updates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     watch_id INTEGER REFERENCES watches(id) ON DELETE CASCADE,
+    research_id INTEGER REFERENCES research(id) ON DELETE SET NULL,
+    origin TEXT NOT NULL DEFAULT 'watch',   -- watch | research | agent:<name>
+    category TEXT,
+    proposal TEXT NOT NULL DEFAULT '{}',    -- entities and relations to add on accept
     url TEXT NOT NULL,
     title TEXT NOT NULL,
     summary TEXT NOT NULL DEFAULT '',
@@ -146,13 +164,18 @@ class Store:
         def cols(table: str) -> set[str]:
             return {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}
 
-        ent, caps = cols("entities"), cols("captures")
+        ent, caps, upd = cols("entities"), cols("captures"), cols("updates")
         if ent and "photo_image_id" not in ent:
             self.db.execute("ALTER TABLE entities ADD COLUMN photo_image_id INTEGER REFERENCES images(id) ON DELETE SET NULL")
         if ent and "tone" not in ent:
             self.db.execute("ALTER TABLE entities ADD COLUMN tone TEXT")
         if caps and "import_key" not in caps:
             self.db.execute("ALTER TABLE captures ADD COLUMN import_key TEXT")
+        if upd and "research_id" not in upd:
+            self.db.execute("ALTER TABLE updates ADD COLUMN research_id INTEGER REFERENCES research(id) ON DELETE SET NULL")
+            self.db.execute("ALTER TABLE updates ADD COLUMN origin TEXT NOT NULL DEFAULT 'watch'")
+            self.db.execute("ALTER TABLE updates ADD COLUMN category TEXT")
+            self.db.execute("ALTER TABLE updates ADD COLUMN proposal TEXT NOT NULL DEFAULT '{}'")
         self.db.executescript(_SCHEMA)
         with self.db:
             for row in self.db.execute("SELECT id, screenshot, captured_at FROM captures WHERE screenshot IS NOT NULL").fetchall():
@@ -568,17 +591,20 @@ class Store:
             self.db.execute("DELETE FROM watches WHERE id=?", (watch_id,))
 
     def add_update(self, watch_id: int | None, *, url: str, title: str, summary: str, entity_ids: list[int],
-                   fingerprint: str, found_at: datetime) -> int | None:
+                   fingerprint: str, found_at: datetime, research_id: int | None = None, origin: str = "watch",
+                   category: str | None = None, proposal: dict | None = None) -> int | None:
         """A finding for you to review. Returns None when this fingerprint was already recorded."""
         with self.db:
             cur = self.db.execute(
-                "INSERT OR IGNORE INTO updates (watch_id, url, title, summary, entity_ids, fingerprint, found_at)"
-                " VALUES (?,?,?,?,?,?,?)",
-                (watch_id, url, title, summary, json.dumps(sorted(set(entity_ids))), fingerprint, _iso(found_at)))
+                "INSERT OR IGNORE INTO updates (watch_id, research_id, origin, category, proposal, url, title, summary,"
+                " entity_ids, fingerprint, found_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (watch_id, research_id, origin, category, json.dumps(proposal or {}), url, title, summary,
+                 json.dumps(sorted(set(entity_ids))), fingerprint, _iso(found_at)))
             return cur.lastrowid if cur.rowcount else None
 
     def _update_dict(self, row: sqlite3.Row) -> dict:
         d = dict(row)
+        d["proposal"] = json.loads(d.get("proposal") or "{}")
         ids = json.loads(d.pop("entity_ids"))
         d["entities"] = [dict(r) for r in self.db.execute(
             f"SELECT id, name, kind FROM entities WHERE id IN ({','.join('?' * len(ids))}) ORDER BY name", ids)] if ids else []
@@ -592,7 +618,8 @@ class Store:
         if status not in UPDATE_STATUSES:
             raise ValueError(f"status must be one of {', '.join(UPDATE_STATUSES)}")
         return [self._update_dict(r) for r in self.db.execute(
-            "SELECT u.*, w.label AS watch_label FROM updates u LEFT JOIN watches w ON w.id=u.watch_id"
+            "SELECT u.*, w.label AS watch_label, r.subject AS research_subject FROM updates u"
+            " LEFT JOIN watches w ON w.id=u.watch_id LEFT JOIN research r ON r.id=u.research_id"
             " WHERE u.status=? ORDER BY u.found_at DESC, u.id DESC LIMIT ?", (status, limit))]
 
     def set_update_status(self, update_id: int, status: str, capture_id: int | None = None) -> None:
@@ -609,3 +636,35 @@ class Store:
             aliases.setdefault(r["entity_id"], []).append(r["alias"])
         return [{"id": r["id"], "name": r["name"], "kind": r["kind"], "aliases": aliases.get(r["id"], [])}
                 for r in self.db.execute("SELECT id, name, kind FROM entities WHERE kind IN ('person', 'org')")]
+
+    # ---- research runs ---------------------------------------------------------------
+
+    def _research_dict(self, row: sqlite3.Row) -> dict:
+        d = dict(row)
+        d["state"] = json.loads(d["state"])
+        return d
+
+    def add_research(self, *, subject: str, subject_kind: str, context: str, state: dict,
+                     status: str = "running") -> int:
+        when = _iso(_now())
+        with self.db:
+            return self.db.execute(
+                "INSERT INTO research (subject, subject_kind, context, status, state, created_at, updated_at)"
+                " VALUES (?,?,?,?,?,?,?)", (subject, subject_kind, context, status, json.dumps(state), when, when)
+            ).lastrowid
+
+    def get_research(self, research_id: int) -> dict | None:
+        row = self.db.execute("SELECT * FROM research WHERE id=?", (research_id,)).fetchone()
+        return self._research_dict(row) if row else None
+
+    def list_research(self, limit: int = 50) -> list[dict]:
+        return [self._research_dict(r) for r in self.db.execute(
+            "SELECT * FROM research ORDER BY id DESC LIMIT ?", (limit,))]
+
+    def save_research(self, research_id: int, *, status: str, state: dict, pages: int, findings: int,
+                      error: str | None = None) -> None:
+        if status not in RESEARCH_STATUSES:
+            raise ValueError(f"status must be one of {', '.join(RESEARCH_STATUSES)}")
+        with self.db:
+            self.db.execute("UPDATE research SET status=?, state=?, pages=?, findings=?, error=?, updated_at=?"
+                            " WHERE id=?", (status, json.dumps(state), pages, findings, error, _iso(_now()), research_id))

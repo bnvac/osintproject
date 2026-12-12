@@ -71,3 +71,9 @@
   unknown everywhere), then zoneinfo, then local time counted as `tz_assumed_local`. Floating times are
   local per RFC 5545 (were UTC).
 <!-- MEMORY_UPDATE_END -->
+
+<!-- MEMORY_UPDATE_START -->
+### Update: 2026-12-12
+* **Decisions/Changes**: v0.3.0. Research mode: the extension browses search results and pages in background tabs of the user's browser (user-started, capped, stoppable); the server (`research.py` + `service.py`) reads each page, filters findings and picks the next link. The line is code, not prompt: `research.filter_finding` keeps roles, offices, boards, memberships, education, connections, work locations and co-mentions; drops residence, family, age, personal accounts, emails/phones and special categories. People-search/broker domains are refused even for manual pages; LinkedIn and big social networks are never auto-opened (manual "add this page" allowed). Readers: built-in heuristics (`provider = "none"`) or Claude via stdlib urllib (`provider = "anthropic"`, structured outputs, `fallbacks: "default"`); key from env or `api_key_file`, `serve` exits 2 without it. Findings go to Updates (schema v3: `research` table; updates gain research_id/origin/category/proposal). MCP `tieline_propose_finding` uses the same filter. LinkedIn full-export imports: messages.csv (counts and dates only, never content) and Invitations.csv (no notes).
+* **Known Bugs/Gaps**: Live Claude API call untested (fake opener only). Firefox, the real host-permission prompt and real DuckDuckGo/site layouts untested (E2E uses a local fake site with a pre-granted permission). Heuristic reader is English-only and pattern-based; expect misses. Only the Anthropic provider exists; other agents contribute through MCP.
+<!-- MEMORY_UPDATE_END -->

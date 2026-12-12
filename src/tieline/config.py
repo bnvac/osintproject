@@ -17,6 +17,8 @@ from typing import Any, Mapping
 
 POLICIES = ("flag", "block")
 AGENT_MODES = ("read", "write")
+RESEARCH_PROVIDERS = ("none", "anthropic")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
 class ConfigError(Exception):
@@ -85,6 +87,26 @@ class ImportsConfig:
 
 
 @dataclass(frozen=True)
+class ResearchConfig:
+    enabled: bool = True              # you start each run yourself; it reads pages in your browser's tabs
+    provider: str = "none"            # "none": built-in heuristics; "anthropic": Claude reads each page
+    model: str = "claude-opus-5-5"
+    effort: str = "medium"
+    api_key_env: str = "ANTHROPIC_API_KEY"   # the key comes from this variable ...
+    api_key_file: Path | None = None         # ... or this file (sops-nix / agenix), never from this config
+    api_url: str = "https://api.anthropic.com/v1/messages"
+    fallbacks: bool = True            # let the API retry a declined page on a fallback model
+    max_pages: int = 25               # per run, search result pages included
+    max_searches: int = 4
+    max_pages_per_host: int = 5
+    search_url: str = "https://html.duckduckgo.com/html/?q={query}"
+    blocked_domains: tuple[str, ...] = ()   # filled from research.DEFAULT_BLOCKED when not set
+    delay_ms: int = 1500              # pause between pages
+    page_timeout_ms: int = 25_000
+    max_text_chars: int = 60_000      # longer pages are cut, and the run log says so
+
+
+@dataclass(frozen=True)
 class Config:
     server: ServerConfig = field(default_factory=ServerConfig)
     paths: PathsConfig = field(default_factory=PathsConfig)
@@ -94,6 +116,7 @@ class Config:
     watch: WatchConfig = field(default_factory=WatchConfig)
     outreach: OutreachConfig = field(default_factory=OutreachConfig)
     imports: ImportsConfig = field(default_factory=ImportsConfig)
+    research: ResearchConfig = field(default_factory=ResearchConfig)
     source: Path | None = None
 
 
@@ -144,6 +167,25 @@ _SCHEMA: dict[str, dict[str, tuple[type | tuple[type, ...], Any]]] = {
     "imports": {
         "max_attendees": (int, lambda v: v >= 1 or "must be >= 1"),
     },
+    "research": {
+        "enabled": (bool, None),
+        "provider": (str, lambda v: v in RESEARCH_PROVIDERS or f"must be one of {', '.join(RESEARCH_PROVIDERS)}"),
+        "model": (str, lambda v: bool(v.strip()) or "must not be empty"),
+        "effort": (str, lambda v: v in EFFORTS or f"must be one of {', '.join(EFFORTS)}"),
+        "api_key_env": (str, None),
+        "api_key_file": (str, None),
+        "api_url": (str, lambda v: v.startswith(("https://", "http://")) or "must be an http(s) URL"),
+        "fallbacks": (bool, None),
+        "max_pages": (int, lambda v: 1 <= v <= 200 or "must be 1-200"),
+        "max_searches": (int, lambda v: 0 <= v <= 10 or "must be 0-10"),
+        "max_pages_per_host": (int, lambda v: v >= 1 or "must be >= 1"),
+        "search_url": (str, lambda v: v.startswith(("https://", "http://")) and "{query}" in v
+                       or "must be an http(s) URL containing {query}"),
+        "blocked_domains": (list, lambda v: all(isinstance(x, str) for x in v) or "must be a list of strings"),
+        "delay_ms": (int, lambda v: 0 <= v <= 60_000 or "must be 0-60000"),
+        "page_timeout_ms": (int, lambda v: 1000 <= v <= 120_000 or "must be 1000-120000"),
+        "max_text_chars": (int, lambda v: 1000 <= v <= 500_000 or "must be 1000-500000"),
+    },
 }
 
 # env var -> (section, key, parser)
@@ -157,6 +199,7 @@ _ENV = {
     "TIELINE_SENSITIVE_POLICY": ("privacy", "sensitive_policy", str),
     "TIELINE_AGENTS_MODE": ("agents", "mode", str),
     "TIELINE_WATCH_ENABLED": ("watch", "enabled", lambda v: _parse_bool(v)),
+    "TIELINE_RESEARCH_PROVIDER": ("research", "provider", str),
 }
 
 # cli key -> (section, key)
@@ -280,7 +323,12 @@ def load_config(
         raise ConfigError("invalid configuration" + (f" ({path})" if path.exists() else "") + ":\n  " + "\n  ".join(errors))
 
     s, p, pr, sc = (raw.get(k, {}) for k in ("server", "paths", "privacy", "scoring"))
-    ag, wa, ou, im = (raw.get(k, {}) for k in ("agents", "watch", "outreach", "imports"))
+    ag, wa, ou, im, rs = (raw.get(k, {}) for k in ("agents", "watch", "outreach", "imports", "research"))
+    rs = dict(rs)
+    if rs.get("api_key_file"):
+        rs["api_key_file"] = Path(rs["api_key_file"]).expanduser()
+    from .research import DEFAULT_BLOCKED
+    rs["blocked_domains"] = tuple(x.strip().lower() for x in rs.get("blocked_domains", DEFAULT_BLOCKED) if x.strip())
     return Config(
         server=ServerConfig(
             host=s.get("host", "127.0.0.1"),
@@ -301,6 +349,7 @@ def load_config(
         watch=WatchConfig(**wa),
         outreach=OutreachConfig(**{k: (tuple(v) if k == "formal_relations" else float(v)) for k, v in ou.items()}),
         imports=ImportsConfig(**im),
+        research=ResearchConfig(**rs),
         source=path if path.exists() else None,
     )
 
